@@ -1,0 +1,37 @@
+{{-- D6: a Collection in Blade: @foreach / $loop, @forelse, count, index, chained methods, JSON --}}
+@php
+    $users = collect([
+        ['name' => 'Ann', 'role' => 'admin', 'age' => 41],
+        ['name' => 'Bob', 'role' => 'user', 'age' => 29],
+        ['name' => 'Cy', 'role' => 'user', 'age' => 35],
+    ]);
+    $byRole = $users->groupBy('role');
+    $label = function ($u) {
+        if ($u['age'] > 40) {
+            return $u['name'] . ' (40+)';
+        }
+        return $u['name'];
+    };
+@endphp
+<ul>
+@foreach ($users->sortBy('age') as $key => $user)
+    <li data-key="{{ $key }}" class="{{ $loop->first ? 'first' : '' }}{{ $loop->last ? 'last' : '' }}">{{ $loop->iteration }}/{{ $loop->count }} {{ $label($user) }}</li>
+@endforeach
+</ul>
+@foreach ($byRole as $role => $group)
+<h2>{{ $role }} ({{ count($group) }})</h2>
+<p>{{ $group->pluck('name')->join(', ', ' and ') }}</p>
+@endforeach
+@forelse ($users->where('age', '>', 99) as $old)
+<p>{{ $old['name'] }}</p>
+@empty
+<p>nobody over 99</p>
+@endforelse
+<p>{{ $users[1]['name'] }} {{ $users->count() }} {{ $users->isEmpty() ? 'empty' : 'not empty' }}</p>
+<p>{{ $users->sum('age') }} {{ $users->avg('age') }} {{ $users->max('age') }}</p>
+<p>{{ $users->map(fn ($u) => strtoupper($u['name']))->implode('|') }}</p>
+<script>var users = {!! $users->pluck('age', 'name')->toJson() !!};</script>
+<p>{{ $users->pluck('name') }}</p>
+@if ($users->contains('name', 'Bob'))
+<p>has Bob</p>
+@endif

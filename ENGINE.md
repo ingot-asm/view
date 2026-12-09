@@ -261,7 +261,8 @@ and trailing comma, `( expr )`, `name(args)` and `Class::name(args)` calls,
 constants `PHP_EOL PHP_INT_MAX PHP_INT_MIN PHP_INT_SIZE STR_PAD_LEFT STR_PAD_RIGHT
 STR_PAD_BOTH INF NAN M_PI M_E M_SQRT2 M_SQRT1_2 M_PI_2 M_PI_4 M_1_PI M_2_PI M_LN2
 M_LN10 M_LOG2E M_LOG10E PHP_FLOAT_EPSILON PHP_FLOAT_MAX PHP_FLOAT_MIN
-PHP_FLOAT_DIG PHP_ROUND_HALF_UP/DOWN/EVEN/ODD` (any case),
+PHP_FLOAT_DIG PHP_ROUND_HALF_UP/DOWN/EVEN/ODD SORT_REGULAR SORT_NUMERIC SORT_STRING
+ARRAY_FILTER_USE_BOTH ARRAY_FILTER_USE_KEY` (any case),
 and the special forms `isset(a, …)` (true if every arg is neither undefined nor
 null; never errors) and `empty(x)`.
 
@@ -274,6 +275,83 @@ results are `V_NULL`. Reading an undefined variable or key is `V_UNDEF`, not an
 error (Laravel would throw; fixtures avoid it). Errors (syntax, unknown function,
 division by zero, ...) set `_val_error` via `_val_set_error`; evaluation then
 returns `V_NULL` as soon as practical.
+
+Arrow functions (D5): `fn (params) => expr` (also `FN`, case-insensitive) is a value of
+`V_OBJECT OBJ_CLOSURE`, b = CLOSURE* (view.inc: body source span, parameters with
+optional default-expression spans, captured variables). Parameter type hints, `?`,
+`|`, `&` and a `: type` return type are skipped. The body and the defaults are parsed
+with the skip flag up (nothing runs) and kept as source; the variables the body
+mentions (`$name` anywhere in its text, except parameters and `$this`) that are bound
+now are copied into `CL_CAPS` (by value, as PHP). A call (`$f(…)`, `(fn …)(…)`, any
+postfix `(` after a value; `_val_call` from handlers) pushes an isolated frame
+(`_view_frame_push_isolated`: View::share()d data stays visible), binds the captures,
+then the parameters (missing ones from their defaults, evaluated then; none →
+ArgumentCountError), evaluates the body with `_expr_eval` and pops the frame.
+JSON of a closure is `{}`.
+
+Closures with bodies (D6): `function (params) use ($a, &$b): type { … }` and
+`static function` / `static fn` (`static` is ignored: there is no `$this`) are the
+same CLOSURE record with `CL_KIND = CLK_BODY`: `CL_BODY` is the `{ … }` block's
+source, run by `Ls_run_body` (the value of its `return`, else null). Parameters
+(`Lx_params`, shared with arrow functions) also take `...$rest` (`CLP_DEF = -1`:
+the remaining arguments as a list). `use ($a)` copies the value when the closure is
+created; `use (&$b)` turns the creating frame's binding into a reference
+(`_var_make_ref`): the binding becomes `V_REF` (17, a = a 24-byte arena cell holding
+the value; the cell takes over `ARR_OWNER`) and `CL_CAPS` keeps `V_REF` → the same
+cell, which `_closure_call` binds with `_var_bind_ref`. `_var_find` / `_var_slot`
+dereference a `V_REF` binding, so every read and write goes to the cell (recursion
+via `use (&$fib)` works). `V_REF` only ever sits in a scope binding or in `CL_CAPS`.
+`strlen(...)` (a first-class callable) is `CLK_NAMED`: `CL_BODY/CL_BLEN` is the
+function's name, called with `_call_function`. Callable strings (`'strtoupper'`)
+go through `_val_call` as before.
+
+| Function | Signature | Notes |
+|---|---|---|
+| `_val_call` | `(t,a,b, argv, argc) → (t,a,b)` | a closure, or a function named by a string (`'strtoupper'`); anything else throws Error "Value not callable". **The** way asm calls a PHP callable (Collection, array_map, array_filter) |
+| `_closure_call` | `(CLOSURE*, argv, argc) → (t,a,b)` | by kind: arrow → `_expr_eval`, body → `Ls_run_body`, named → `_call_function` |
+| `_var_make_ref` | `(name_ptr, name_len) → cell` | Blade.<arch>.s; current frame's binding → `V_REF` (created as null when absent) |
+| `_var_bind_ref` | `(name_ptr, name_len, cell)` | Blade.<arch>.s |
+
+Statements (D6, Expression.<arch>.s "Statement runner"): a closure body and an
+`@php … @endphp` block (`_expr_exec`, which now loops `Ls_stmt`) run statements
+straight from the source: expression statements, `{ … }`, `if / elseif / else if /
+else` (braces or a single statement), `foreach ($x as [$k =>] $v)` (also
+`[$a, 'k' => $b]` destructuring, via `Lx_store_lv`; by-reference `&$v` is an
+error), `for (a, b; c; d, e)`, `while`, `do … while`, `break [n]`, `continue [n]`,
+`return [expr]`, and `try { } catch (A | B $e) { } … finally { }` (the variable is
+optional). `Ls_stmt` returns a completion code: `SC_NORMAL 0, SC_BREAK 1,
+SC_CONT 2, SC_RET 3` (value in `T_stmt_ret`), `SC_ERR 4` (an error / exception is
+pending); levels of `break n` in `T_stmt_lvl`. A construct finds the extent of each
+part lexically first (`Ls_match`, `Ls_scan_to`, `Ls_skip_stmt`: brackets, strings,
+comments), so a statement that stops early never strands the cursor. foreach over
+an array iterates a snapshot (the array loses its owner: a write in the body
+copies); over a Collection it iterates the live object.
+
+Exception objects (D6): `new X($message = '', $code = 0, $previous = null)` for the
+classes of `View/exceptions.s` (`_exc_classes`: name, parent — Throwable, Exception,
+Error and the SPL / engine / Illuminate\Database / Illuminate\Support ones Laravel
+throws) is `V_OBJECT OBJ_EXCEPTION` (12), b = EXC record (view.inc: class cstr,
+message, code slot, previous slot). Methods `getMessage()`, `getCode()`,
+`getPrevious()`; `get_class()`. `throw expr` is an expression (also in arrow
+functions): it sets `T_val_error` / `T_val_exc` from the object and keeps the
+object in `T_val_exc_obj` (so `catch` / rethrow give the same instance). `catch`
+matches by `_exc_is_a` (an engine error, class 0, is an `Error`); `_exc_current`
+turns the pending error into an object. `new stdClass` and `new
+\Illuminate\Support\Collection(…)` also work; any other class: Error `Class "X"
+not found`.
+
+| Function | Signature | Notes |
+|---|---|---|
+| `_exc_find` | `(name_ptr, name_len) → row \| 0` | case-insensitive; callers (new, catch) drop a leading `\` |
+| `_exc_is_a` | `(class_cstr, name_ptr, name_len) → bool` | |
+| `_exc_new` | `(class_cstr, argv, argc) → (t,a,b)` | |
+| `_exc_current` | `() → EXC*` | |
+
+Exceptions (D5): `T_val_exc` is the PHP class (cstr) of the pending error, 0 for an
+engine error. `_val_throw(class, msg)` sets both (first error wins, like
+`_val_set_error`, which sets class 0 except for "Division by zero" / "Modulo by zero":
+DivisionByZeroError); `_val_clear_error()` clears both. `tinker` prints a thrown
+exception as `ERROR <class>: <message>` on stdout (exit 0), other errors as before.
 
 Assignment copies: a stored `V_ARRAY` gets its owner cleared (copy-on-write).
 `$x[] = v` and `$x['k'] = v` autovivify missing/null variables and keys into
@@ -311,6 +389,10 @@ Session-backed objects (methods in `h_methods`, handlers in `Session` /
   `guard(name)` (itself; there is one guard).
 
 - `app()` (`OBJ_APP`): `getLocale`, `currentLocale`, `isLocale(l)`.
+- `DB::…` (D5): every function name that starts with `DB::` goes to `_db_facade`
+  (Database/Connection); `V_OBJECT OBJ_DBCONN` objects' methods go to `_db_method`. See
+  "Database connection (D5)".
+- `array_map(callback, array)` (D5): one array, keys kept; callback null → the array.
 - `app('translator')` / `trans()` (`OBJ_TRANSLATOR`): `get(key, replace,
   locale)`, `choice(key, number, replace, locale)`, `has(key, locale)`,
   `getLocale`. Handlers in `Translation/Translator`.
@@ -1772,3 +1854,125 @@ connection to `<db>`, run a script: `@setup` (main thread, once), `@conn`
 thread's connection. It prints `ok`, `aborted`, `err <code> <n>`, `role <r>
 <n>`; `tests/db/run.sh mt:*` checks them against the file with the sqlite3
 CLI (`MT_VERBOSE=1` echoes unexpected errors, `=2` also SQLITE_BUSY).
+
+## Database connection (D5)
+
+`Database/Connection.<arch>.s` is Laravel's `Connection` + `ManagesTransactions` +
+the `DB` facade / `DatabaseManager::connection()`; a PDO driver is a table of
+operations (`DRIVER`, `include/db.inc`); the sqlite one is `Database/Drivers/sqlite.s`
+(data) over the SQL engine's driver API plus `Database/Drivers/Sqlite.<arch>.s`
+(`_dsq_prepare`: blank text → no statement; `_dsq_bind`: SQLITE_RANGE sets the
+connection's error; `_dsq_column`: BLOB → string; `_dsq_error`: PDO's
+`SQLSTATE[…]: …: <code> <message>`; `_dsq_openerr`; `_dsq_intxn` / `_dsq_commit` /
+`_dsq_rollback`).
+
+| Function | Signature | Notes |
+|---|---|---|
+| `_db_facade` | `(name_ptr, name_len, argv, argc) → (t,a,b)` | the name after `DB::`; `connection($name = null)` returns the connection object, anything else is a method of the default connection |
+| `_db_method` | `(recv_slot, name_ptr, name_len, argv, argc) → (t,a,b)` | `OBJ_DBCONN` methods; unknown → BadMethodCallException "Method Illuminate\Database\SQLiteConnection::x does not exist." |
+| `_db_conn` | `(name_ptr, name_len) → CONN* \| 0` | len 0 = `DB_CONNECTION` (default `sqlite`); other names throw InvalidArgumentException |
+| `_db_request_end` | `()` | rolls back an open transaction (PDO's destructor), level 0, no query log, connector PRAGMAs again next time |
+| `_db_thread_exit` | `(CONN*)` | from `_sqlt_exit_hook` |
+| `_db_cat` | `(p1, l1, p2, l2) → (p, l)` | arena concatenation, NUL-terminated |
+| `_sql_exec` | `(db, sql, len) → err` | Api: PDO::exec / sqlite3_exec — every statement, rows dropped, first error stops |
+| `_sql_print_stmt` | `(db, stmt, flags) → ()` | Api: one statement's db:sql output line (`__prep`, `db:sql`) |
+
+CONN (`CN_*`, persistent heap, one per thread: `SQT_CONN` in the SQL block): driver,
+handle (opened at the first query: the database must exist — SQLiteDatabaseDoesNotExistException
+— then `pragma foreign_keys = 1|0` as SQLiteConnector, once per request), name,
+configured database, foreign keys, transaction level, logging flag, query log (arena
+ARR), fresh flag.
+
+Methods (`l_methods`): `select selectOne scalar insert update delete statement
+affectingStatement unprepared transaction beginTransaction commit rollBack
+transactionLevel enableQueryLog disableQueryLog logging getQueryLog flushQueryLog
+getDriverName getName getDatabaseName getTablePrefix`. `db_run` is `Connection::run`
++ the callbacks: empty text → ValueError (PDO's), prepare, bind each binding in array
+order (int key k → index k + 1; string key → `:key` unless it starts with `:`, looked up
+with `DRV_BINDNAME`; unknown → index 0 → SQLITE_RANGE), values as
+`prepareBindings` + `bindValues` (bool → int, int → INTEGER, null → NULL, anything else
+→ TEXT through PHP's string conversion — a float is bound as `"1.5"`), then: select →
+`fetchAll(FETCH_OBJ)`; statement → one step, `true`; affecting → one step,
+`rowCount()` (= `_sql_changes`); unprepared → `_sql_exec`, `true`. A blank statement
+gives `[]` / `false` / `0`. Failures throw QueryException (UniqueConstraintViolationException
+when the message has "UNIQUE constraint failed: ") with `<PDO message> (Connection: sqlite,
+Database: <configured database>, SQL: <query, each ? replaced by the next binding, bool → int,
+null / missing → ?>)`; a failed query is not logged. The log entry is `query`, the
+bindings as given, `time` (ms, 2 decimals), `readWriteType` `write`.
+
+Transactions: level 0 → `BEGIN DEFERRED TRANSACTION` (Laravel's sqlite on PHP ≥ 8.4),
+deeper → `SAVEPOINT trans<level+1>`; `commit` at level 1 → PDO commit ("There is no
+active transaction" when the engine is in autocommit), deeper → level − 1 only;
+`rollBack($to = level − 1)` ignores levels out of range, `0` → PDO rollBack (when in a
+transaction), else `ROLLBACK TO SAVEPOINT trans<to+1>`. PDO-level failures are
+PDOException. `transaction($cb, $attempts = 1)` calls `$cb($connection)`; an
+exception rolls back one level and is re-thrown, unless it is a concurrency error
+(ConcurrencyErrorDetector's messages, e.g. "database is locked") with attempts left
+(retry), or one in a nested transaction (DeadlockException); a failed commit follows
+handleCommitTransactionException.
+
+### `ingot __prep <db> <script>` (PrepTest, hidden)
+
+Two connections a and b to `<db>`; `a <sql>` runs now, `a+ <sql>` prepares and keeps
+the statement, `a.` runs the oldest kept one (also `b…`); output lines as `db:sql`.
+`tests/db/run.sh prep:*` compares with two PDO objects (`run.php prep`).
+
+### Automatic re-prepare (D5)
+
+`_schema_get` bumps the pager's `PG_SCHEMA_GEN` whenever it loads a schema; a statement
+records the generation it was compiled against (`ST_SGEN`, at the end of
+`_sql_prepare`). A fresh statement's `_sql_step` loads the schema under its read lock
+and, when the generation moved (the schema cookie changed: another connection's or
+its own DDL), compiles the SQL text again, carries the bindings over and runs the new
+plan (`reprepare`: the new ST is copied over the old one), as `sqlite3_step` on
+SQLITE_SCHEMA; a compile error is the step's error; after 50 attempts SQLITE_SCHEMA
+"database schema has changed". So a statement never runs on a freed schema
+(`PG_SCHEMA_OLD` keeps only one old schema alive). Transaction-control statements
+(`ST_NOLOCK`) are not checked. A file that is still empty keeps its empty schema
+across reads (it used to be dropped and reloaded at every statement).
+
+## Collection (D6) — `Support/Collection.<arch>.s`
+
+`Illuminate\Support\Collection` is its own module (a later phase may move it into
+a Collections package unchanged): one source file per arch plus its rows in
+`View/functions.s`, and hooks in Value / Helpers / Expression that only call the
+entry points below.
+
+A collection is a `V_ARRAY` whose ARR has `ARRF_COLL` (2; `ARRF_OBJMASK` = 3 means
+"stdClass or Collection: an object"; bit 2 is Value's internal `ARRF_HASINT`, moved
+from 2 in D6). Its entries are the items, so JSON, `count()`, `$c[k]`, `isset`,
+`foreach` and Blade `@foreach` / `$loop` work as for an array. It is an object:
+`_arr_cow` never copies it, `===` is identity, `is_array` false / `is_object`
+true, `get_class` `Illuminate\Support\Collection`, truthy even when empty, string
+conversion is `toJson()`. Methods that change the collection (`push put prepend
+pull forget transform pop shift add`) change the ARR in place (all holders see it);
+every other method builds a new ARR. `DB::select()` still returns an array.
+
+Entry points (the whole API; method handlers are internal):
+
+| Function | Signature | Called from |
+|---|---|---|
+| `_coll_method` | `(recv_slot, name_ptr, name_len, argv, argc) → (t,a,b)` | `_call_method` (Helpers) for a `V_ARRAY` with `ARRF_COLL`; unknown name: BadMethodCallException "Method Illuminate\Support\Collection::x does not exist." |
+| `_coll_construct` | `(argv, argc) → (t,a,b)` | `new Collection($items)` (Expression `Lx_new`) |
+| `_coll_to_str` | `(t,a,b) → (ptr, len)` | `_val_to_str` (`__toString` = `toJson()`) |
+| `_coll_prop` | `(t,a,b, name_ptr, name_len) → (t,a,b)` | `_val_prop`: throws Exception "Property [x] does not exist on this collection instance." (no higher-order proxies) |
+| `_coll_fn_collect` `_coll_fn_make` `_coll_fn_wrap` `_coll_fn_empty` `_coll_fn_times` `_coll_fn_range` | Blade function handlers `(argv, argc)` | `collect()`, `Collection::make / wrap / empty / times / range` (functions.s) |
+
+Methods (names case-insensitive, Laravel 13 semantics incl. key preservation):
+all toArray toJson jsonSerialize collect count isEmpty isNotEmpty keys values first
+last get has hasAny map mapWithKeys filter reject each pluck where whereStrict
+whereNull whereNotNull whereIn whereInStrict whereNotIn whereNotInStrict
+whereBetween firstWhere sortBy sortByDesc sortKeys sortKeysDesc sort sortDesc
+reverse unique uniqueStrict groupBy keyBy countBy partition chunk implode join sum
+avg average min max median contains some doesntContain containsStrict every search
+firstOrFail push add put prepend pull forget transform pop shift merge union concat
+flatten collapse flatMap flip slice take skip forPage only except diff intersect
+diffKeys intersectByKeys combine zip reduce pipe tap when unless whenEmpty
+whenNotEmpty. Internals worth knowing: `c_data_get` (data_get without wildcards:
+arrays / collections by `array_key_exists`, stdClass by `isset`, `a.b` paths),
+`c_retr` (valueRetriever: closures are called, strings are never callables),
+`c_wp_init` / `c_wp_test` (operatorForWhere, `>` as swapped `<`), `c_sort` (stable
+bottom-up merge sort of entry pointers: asort / arsort / ksort / uasort), callbacks
+via `_val_call` (a function named by a string gets only the value, as Laravel's
+array_map fallback).
+

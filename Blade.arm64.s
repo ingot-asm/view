@@ -127,7 +127,11 @@ FN _var_find
     bl _mem_eq
     cbz x0, 1b
     add x0, x23, #VAR_SLOT
-    LEAVE
+    ldr x9, [x0]                    // D6: bound by reference → its cell
+    cmp x9, #V_REF
+    b.ne 9f
+    ldr x0, [x0, #SLOT_A]
+9:  LEAVE
 8:  mov x0, #0
     LEAVE
 
@@ -155,7 +159,11 @@ FN _var_slot
     bl _mem_eq
     cbz x0, 1b
     add x0, x23, #VAR_SLOT
-    LEAVE
+    ldr x9, [x0]                    // D6: bound by reference → its cell
+    cmp x9, #V_REF
+    b.ne 4f
+    ldr x0, [x0, #SLOT_A]
+4:  LEAVE
 5:  mov x0, x19                     // outer binding to copy from?
     mov x1, x20
     bl _var_find
@@ -184,6 +192,94 @@ FN _var_slot
     stp xzr, xzr, [x0]
     str xzr, [x0, #16]
     LEAVE
+
+// VAR* var_raw(name_ptr, name_len) — the current frame's own binding entry
+// (not dereferenced), or 0
+var_raw:
+    ENTER
+    mov x19, x0
+    mov x20, x1
+    TLDG x21, T_view_var_count
+    TLDG x24, T_view_frame_base
+    TLA x22, T_view_vars
+1:  cmp x21, x24
+    b.ls 8f
+    sub x21, x21, #1
+    mov x9, #VAR_SIZE
+    madd x23, x21, x9, x22
+    ldr x9, [x23, #VAR_NLEN]
+    cmp x9, x20
+    b.ne 1b
+    ldr x0, [x23, #VAR_NAME]
+    mov x1, x19
+    mov x2, x20
+    bl _mem_eq
+    cbz x0, 1b
+    mov x0, x23
+    LEAVE
+8:  mov x0, #0
+    LEAVE
+
+// VAR* var_raw_make(name_ptr, name_len) — var_raw, the binding created by
+// _var_slot first when absent; 0 when the scope stack is full
+var_raw_make:
+    ENTER
+    mov x19, x0
+    mov x20, x1
+    bl var_raw
+    cbnz x0, 9f
+    mov x0, x19
+    mov x1, x20
+    bl _var_slot
+    mov x0, x19
+    mov x1, x20
+    bl var_raw
+9:  LEAVE
+
+// cell _var_make_ref(name_ptr, name_len) — D6, `use (&$x)`: the current
+// frame's binding of the name becomes a reference (created as null when
+// absent); returns its cell, which the closure binds to the same name
+FN _var_make_ref
+    ENTER
+    bl var_raw_make
+    cbz x0, 8f
+    add x19, x0, #VAR_SLOT
+    ldr x9, [x19]
+    cmp x9, #V_REF
+    b.ne 1f
+    ldr x0, [x19, #SLOT_A]
+    LEAVE
+1:  mov x0, #SLOT_SIZE
+    bl _arena_alloc
+    cbz x0, 8f
+    ldp x9, x10, [x19]
+    ldr x11, [x19, #16]
+    stp x9, x10, [x0]
+    str x11, [x0, #16]
+    cmp x9, #V_ARRAY                // the cell now owns what the binding owned
+    b.ne 2f
+    ldr x12, [x10, #ARR_OWNER]
+    cmp x12, x19
+    b.ne 2f
+    str x0, [x10, #ARR_OWNER]
+2:  mov x9, #V_REF
+    stp x9, x0, [x19]
+    str xzr, [x19, #16]
+    LEAVE
+8:  TLA x0, T_var_overflow          // no room: a throwaway cell
+    LEAVE
+
+// void _var_bind_ref(name_ptr, name_len, cell) — D6: bind the name in the
+// current frame to a reference cell
+FN _var_bind_ref
+    ENTER
+    mov x21, x2
+    bl var_raw_make
+    cbz x0, 9f
+    mov x9, #V_REF
+    stp x9, x21, [x0, #VAR_SLOT]
+    str xzr, [x0, #VAR_SLOT + 16]
+9:  LEAVE
 
 // saved _view_frame_push() — open a frame (include, component)
 FN _view_frame_push
@@ -1008,6 +1104,7 @@ FN _blade_eval
     mov x19, x0
     mov x20, x1
     TSTG xzr, T_val_error, x9
+    TSTG xzr, T_val_exc, x9
     bl _expr_eval
     TLDG x9, T_val_error
     cbz x9, 9f
@@ -1025,6 +1122,7 @@ FN _blade_exec
     mov x19, x0
     mov x20, x1
     TSTG xzr, T_val_error, x9
+    TSTG xzr, T_val_exc, x9
     bl _expr_exec
     TLDG x9, T_val_error
     cbz x9, 9f
@@ -1039,6 +1137,7 @@ FN _blade_assign
     mov x19, x0
     mov x20, x1
     TSTG xzr, T_val_error, x9
+    TSTG xzr, T_val_exc, x9
     bl _expr_assign
     TLDG x9, T_val_error
     cbz x9, 9f

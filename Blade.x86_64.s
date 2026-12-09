@@ -154,7 +154,10 @@ FN _var_find
     test rax, rax
     jz 1b
     lea rax, [r15 + VAR_SLOT]
-    LEAVE
+    cmp qword ptr [rax], V_REF          # D6: bound by reference -> its cell
+    jne 9f
+    mov rax, [rax + SLOT_A]
+9:  LEAVE
 8:  xor eax, eax
     LEAVE
 
@@ -182,7 +185,10 @@ FN _var_slot
     test rax, rax
     jz 1b
     lea rax, [r15 + VAR_SLOT]
-    LEAVE
+    cmp qword ptr [rax], V_REF          # D6: bound by reference -> its cell
+    jne 4f
+    mov rax, [rax + SLOT_A]
+4:  LEAVE
 5:  mov rdi, rbx                        # outer binding to copy from?
     mov rsi, r12
     call _var_find
@@ -220,6 +226,98 @@ FN _var_slot
     mov [rax + 8], rcx
     mov [rax + 16], rcx
     LEAVE
+
+# VAR* var_raw(name_ptr, name_len) — the current frame's own binding entry
+# (not dereferenced), or 0
+var_raw:
+    ENTER
+    mov rbx, rdi
+    mov r12, rsi
+    TLDG r13, T_view_var_count
+    TLA r14, T_view_vars
+1:  TLDG rax, T_view_frame_base
+    cmp r13, rax
+    jbe 8f
+    dec r13
+    imul r15, r13, VAR_SIZE
+    add r15, r14
+    cmp qword ptr [r15 + VAR_NLEN], r12
+    jne 1b
+    mov rdi, [r15 + VAR_NAME]
+    mov rsi, rbx
+    mov rdx, r12
+    call _mem_eq
+    test rax, rax
+    jz 1b
+    mov rax, r15
+    LEAVE
+8:  xor eax, eax
+    LEAVE
+
+# VAR* var_raw_make(name_ptr, name_len) — var_raw, the binding created by
+# _var_slot first when absent; 0 when the scope stack is full
+var_raw_make:
+    ENTER
+    mov rbx, rdi
+    mov r12, rsi
+    call var_raw
+    test rax, rax
+    jnz 9f
+    mov rdi, rbx
+    mov rsi, r12
+    call _var_slot
+    mov rdi, rbx
+    mov rsi, r12
+    call var_raw
+9:  LEAVE
+
+# cell _var_make_ref(name_ptr, name_len) — D6, `use (&$x)`: the current
+# frame's binding of the name becomes a reference (created as null when
+# absent); returns its cell, which the closure binds to the same name
+FN _var_make_ref
+    ENTER
+    call var_raw_make
+    test rax, rax
+    jz 8f
+    lea rbx, [rax + VAR_SLOT]
+    cmp qword ptr [rbx], V_REF
+    jne 1f
+    mov rax, [rbx + SLOT_A]
+    LEAVE
+1:  mov edi, SLOT_SIZE
+    call _arena_alloc
+    test rax, rax
+    jz 8f
+    mov rcx, [rbx]
+    mov rdx, [rbx + 8]
+    mov rsi, [rbx + 16]
+    mov [rax], rcx
+    mov [rax + 8], rdx
+    mov [rax + 16], rsi
+    cmp rcx, V_ARRAY                    # the cell now owns what the binding owned
+    jne 2f
+    cmp [rdx + ARR_OWNER], rbx
+    jne 2f
+    mov [rdx + ARR_OWNER], rax
+2:  mov qword ptr [rbx], V_REF
+    mov [rbx + 8], rax
+    mov qword ptr [rbx + 16], 0
+    LEAVE
+8:  TLA rax, T_var_overflow             # no room: a throwaway cell
+    LEAVE
+
+# void _var_bind_ref(name_ptr, name_len, cell) — D6: bind the name in the
+# current frame to a reference cell
+FN _var_bind_ref
+    ENTER
+    mov r13, rdx
+    call var_raw_make
+    test rax, rax
+    jz 9f
+    mov qword ptr [rax + VAR_SLOT], V_REF
+    mov [rax + VAR_SLOT + 8], r13
+    mov qword ptr [rax + VAR_SLOT + 16], 0
+9:  LEAVE
 
 # saved _view_frame_push() — open a frame (include, component)
 FN _view_frame_push
@@ -1100,6 +1198,7 @@ FN _blade_eval
     mov r12, rsi
     xor eax, eax
     TSTG rax, T_val_error
+    TSTG rax, T_val_exc
     call _expr_eval
     TLDG r8, T_val_error
     test r8, r8
@@ -1119,6 +1218,7 @@ FN _blade_exec
     mov r12, rsi
     xor eax, eax
     TSTG rax, T_val_error
+    TSTG rax, T_val_exc
     call _expr_exec
     TLDG rax, T_val_error
     test rax, rax
@@ -1135,6 +1235,7 @@ FN _blade_assign
     mov r12, rsi
     xor eax, eax
     TSTG rax, T_val_error
+    TSTG rax, T_val_exc
     call _expr_assign
     TLDG rax, T_val_error
     test rax, rax
