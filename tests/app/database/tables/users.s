@@ -25,8 +25,9 @@ _user_fields:
 _user_rows:
     .quad u1_id, u1_name, u1_email
 
-.globl _User_table, _user_passwords
-_User_table:
+users_table:
     .quad 1, USER_FIELDS, _user_fields, _user_rows
-_user_passwords:
+user_passwords:
     .quad u1_pass
+
+USER_PROVIDER users_table, user_passwords

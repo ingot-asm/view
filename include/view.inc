@@ -1,124 +1,11 @@
 // ============================================================================
-//  view.inc — the Blade engine's value model (shared by every target).
-//  Full description: framework/View/ENGINE.md
-//
-//  A value is three machine words (type, a, b), passed and returned in
-//  registers (x0-x2 / rax,rdx,rcx) and stored in memory as a 24-byte "slot".
+//  view.inc — View's public header: the directive records and the directive
+//  API that a <Module>/Bridge/View/ may use (the value model it builds on is
+//  core/value.inc). Full description: framework/View/ENGINE.md
 // ============================================================================
 
-// --- value types ----------------------------------------------------------
-.equ V_UNDEF,  -1     /* "no such variable/key" (reads as null) */
-.equ V_NULL,    0
-.equ V_BOOL,    1     /* a = 0 | 1 */
-.equ V_INT,     2     /* a = int64 */
-.equ V_STR,     3     /* a = ptr, b = len (bytes are never modified in place) */
-.equ V_HTML,    4     /* like V_STR, but {{ }} does not escape it (Htmlable) */
-.equ V_ARRAY,   5     /* a = ARR* (PHP ordered map; also stdClass objects) */
-.equ V_TABLE,   6     /* a = static collection (COLL_* layout in ingot.inc) */
-.equ V_ROW,     7     /* a = collection, b = row (array of field cstrings) */
-.equ V_OBJECT,  8     /* a = builtin class id (OBJ_*), b = instance pointer */
-.equ V_FLOAT,   9     /* a = IEEE-754 binary64 bits (PHP float) */
-.equ V_BLOB,   16     /* a = ptr, b = len: an SQLite BLOB (database layer only; PHP sees a string) */
-// D6: a variable bound by reference (use (&$x)): a = cell, a 24-byte slot.
-// Only ever stored in a scope-stack binding or a closure's CL_CAPS;
-// _var_find / _var_slot return the cell.
-.equ V_REF,    17
-
-.equ SLOT_SIZE, 24    /* [type, a, b] */
-.equ SLOT_T, 0
-.equ SLOT_A, 8
-.equ SLOT_B, 16
-
-// --- arrays (ARR) -----------------------------------------------------------
-//  header, 48 bytes, in the per-request arena
-.equ ARR_COUNT,   0   /* live entries */
-.equ ARR_CAP,     8   /* allocated entries */
-.equ ARR_NEXT,    16  /* next integer key for $a[] = ... */
-.equ ARR_ENTRIES, 24  /* ENTRY* (contiguous, insertion order) */
-.equ ARR_FLAGS,   32  /* ARRF_* */
-.equ ARR_OWNER,   40  /* slot that may mutate in place (copy-on-write), or 0 */
-.equ ARR_HDR_SIZE, 48
-.equ ARRF_OBJECT, 1   /* a stdClass from (object)[...]: -> access, {} in JSON */
-// D6: an Illuminate\Support\Collection: an object (shared, never copied on
-// write) whose items are this array; JSON like the array
-.equ ARRF_COLL,   2
-.equ ARRF_OBJMASK, 3  /* either: an object, not a PHP array */
-// (bit 2 is Value.<arch>.s's internal ARRF_HASINT)
-
-//  entry, 48 bytes: key slot (V_INT or V_STR), then value slot
-.equ ENT_KEY,  0
-.equ ENT_VAL,  24
-.equ ENT_SIZE, 48
-
-// --- builtin object classes (V_OBJECT a) -------------------------------------
-.equ OBJ_LOOP, 1      /* $loop — b = LOOP* */
-.equ OBJ_ATTRS, 2     /* ComponentAttributeBag ($attributes) — b = ARR* (attribute => value) */
-.equ OBJ_SLOT,  3     /* ComponentSlot ($slot, named slots) — b = CSLOT* */
-.equ OBJ_APPEND, 4    /* AppendableAttributeValue ($attributes->prepends(v)) — b = slot* */
-.equ OBJ_ERRORS, 5    /* $errors (ViewErrorBag): the session's flashed validation errors — b unused */
-.equ OBJ_SESSION, 6   /* session() with no arguments: the session store — b unused */
-.equ OBJ_AUTH, 7      /* auth() / auth()->guard(): the session guard — b unused */
-.equ OBJ_APP, 8       /* app(): the application (getLocale ...) — b unused */
-.equ OBJ_TRANSLATOR, 9 /* app('translator') / trans(): the translator — b unused */
-.equ OBJ_CLOSURE, 10  /* D5: an arrow function fn(...) => expr — b = CLOSURE* */
-.equ OBJ_DBCONN, 11   /* D5: Illuminate\Database\Connection (DB::connection()) — b = CONN* */
-.equ OBJ_EXCEPTION, 12 /* D6: a Throwable (new X(...), catch) — b = EXC* */
-
-//  EXC record (D6, arena): an exception object
-.equ EX_CLASS,  0     /* class name cstr (as get_class prints it) */
-.equ EX_MSG,    8     /* message cstr */
-.equ EX_MLEN,   16
-.equ EX_CODE,   24    /* slot: getCode() */
-.equ EX_PREV,   48    /* slot: getPrevious() */
-.equ EX_SIZE,   72
-
-//  exception class table (View/exceptions.s, shared): name cstr, parent cstr | 0
-.equ EXT_NAME,   0
-.equ EXT_PARENT, 8
-.equ EXT_SIZE,   16
-
-//  CLOSURE record (D5, arena): the body's source span, its parameters and
-//  the variables captured by value when it was created
-.equ CL_BODY,   0
-.equ CL_BLEN,   8
-.equ CL_NP,     16    /* parameters */
-.equ CL_PARAMS, 24    /* CLP_SIZE records */
-.equ CL_CAPS,   32    /* ARR* name => value (V_REF for use (&$x)), or 0 */
-.equ CL_KIND,   40    /* D6: CLK_* */
-.equ CL_SIZE,   48
-.equ CLK_ARROW, 0     /* fn () => expr: CL_BODY is the expression */
-.equ CLK_BODY,  1     /* function () use () { ... }: CL_BODY is the { block } */
-.equ CLK_NAMED, 2     /* strlen(...): CL_BODY/CL_BLEN is the function's name */
-.equ CLP_NAME,  0     /* without the '$' */
-.equ CLP_NLEN,  8
-.equ CLP_DEF,   16    /* default value's source, or 0 */
-.equ CLP_DLEN,  24
-.equ CLP_SIZE,  32
-.equ CL_MAXP,   16
-
-//  CSLOT record (a rendered slot), 24 bytes
-.equ CSLOT_PTR,   0   /* trimmed contents */
-.equ CSLOT_LEN,   8
-.equ CSLOT_ATTRS, 16  /* ARR* of the slot tag's attributes */
-.equ CSLOT_SIZE,  24
-
-//  LOOP record (per @foreach), 48 bytes
-.equ LOOP_INDEX,  0   /* 0-based */
-.equ LOOP_COUNT,  8   /* total iterations, or -1 if unknown */
-.equ LOOP_DEPTH,  16  /* 1 for the outermost loop */
-.equ LOOP_PARENT, 24  /* LOOP* of the enclosing loop, or 0 */
-.equ LOOP_SIZE,   48
-
-// --- view variables (scope stack) ---------------------------------------------
-//  entry, 40 bytes: name ptr, name len, value slot
-.equ VAR_NAME,  0
-.equ VAR_NLEN,  8
-.equ VAR_SLOT,  16
-.equ VAR_SIZE,  40
-.equ MAX_VARS,  2048
-
-// --- Blade directives (table in framework/View/directives.s) ------------------
-//  entry, 32 bytes: name cstr (lower case), handler, flags, raw-end cstr | 0
+// --- Blade directives (the directives registry: DIRECTIVE, registry.inc) ------
+//  record, 32 bytes: name cstr, handler, flags, raw-end cstr | else-condition fn | 0
 .equ DIR_NAME,    0
 .equ DIR_HANDLER, 8
 .equ DIR_FLAGS,   16
@@ -137,6 +24,8 @@
 .equ DF_IF_ARGS,   0x100  /* the kind needs (args); without them it's the alternative */
 .equ DF_IF_NOARGS, 0x200  /* the kind needs no (args); with them it's the alternative */
 .equ DF_IF_COMMA,  0x400  /* the kind needs one argument; with a top-level comma it is the alternative */
+.equ DF_ELSE_COND, 0x800  /* a DK_MID whose DIR_RAWEND is  bool cond()  (DIRECTIVE_ELSE): inside an
+                             @if-like block (_if_tail) its branch runs when cond() holds (@elseauth) */
 
 //  the directive just parsed (_dir_tok in Blade.<arch>.s), for handlers in
 //  other files (Components.<arch>.s)
@@ -148,3 +37,23 @@
 .equ DT_AFTER, 40     /* first byte after the directive */
 .equ DT_KIND,  48     /* DK_* once the arguments are known */
 .equ DT_SIZE,  56
+
+// --- Directive API ---------------------------------------------------------------
+//  What a directive handler outside View (a <Module>/Bridge/View/) may use;
+//  every other View symbol is internal. Register directives with DIRECTIVE /
+//  DIRECTIVE_ELSE (registry.inc). Contract: View/ENGINE.md, "The directive API".
+//
+//    cursor fn(at_ptr, end)            a handler; the directive is in T_dir_tok (DT_*)
+//    ARR*   _dir_args()                the (...) evaluated as an argument list, or 0
+//    (t,a,b) _arg(ARR*, i)             argument i, null when missing
+//    (ptr,len) _arg_str(ARR*, i)       argument i as a string
+//    ARR*   _arg_arr(ARR*, i)          argument i if it is an array, else 0
+//    cursor _tok_next(end)             continue after a statement (eats one newline)
+//    cursor _if_tail(cond, end)        continue an @if-like opener: the body, or
+//                                      the branch @else / @elseif / DF_ELSE_COND picks
+//    _bd_else, _bd_end                 handlers to reuse for else-like MIDs / CLOSEs
+//    void   _cap_begin(name_ptr, name_len)   capture the block's output
+//    (name_ptr|0, name_len, ptr, len) _cap_end()   … and take it back
+//    void   _echo_value_e(t,a,b)       echo, escaped unless Htmlable (raw: Http's _echo)
+//  plus Lang's _var_find / _var_slot for the variables a directive compiles to,
+//  and Support's _cm_report for "Blade: …" diagnostics.

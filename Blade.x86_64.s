@@ -4,7 +4,7 @@
 #
 #  Templates live in resources/views/*.blade.html. Expressions inside {{ }},
 #  @if(...), @foreach(...) and @php are PHP, evaluated by
-#  framework/View/Expression.x86_64.s; this file is the renderer and the
+#  framework/Lang/Expression.x86_64.s; this file is the renderer and the
 #  view-variable scope stack. Contract: framework/View/ENGINE.md
 #
 #    {{ expr }}  {!! expr !!}  {{-- comment --}}  @@ (literal @)  @{{ (literal {{)
@@ -18,7 +18,7 @@
 #    @class @style @checked @selected @disabled @readonly @required @json @once
 #    @php ... @endphp   @php(expr)   @verbatim ... @endverbatim
 #
-#  Directives are looked up in the table in framework/View/directives.s.
+#  Directives are looked up in the directives registry (View/registry.s, the bridges).
 #  Control flow runs like the PHP Blade compiles to: conditionals jump
 #  forward over untaken branches, loops and @switch live on a control stack
 #  (_ctl_stack) and their closing directive jumps back to the body.
@@ -90,7 +90,7 @@ SECTION_DATA
 .endm
 
 # ---------------------------------------------------------------------------
-#  View data — the scope stack, and view('x')->with('key', $value)
+#  View data — view('x')->with('key', $value) (the scope stack: Lang/Scope)
 # ---------------------------------------------------------------------------
 FN _view_reset
     xor eax, eax
@@ -114,249 +114,9 @@ FN _view_reset
     TSTG rax, T_ctl_base
     TSTG rax, T_view_file_count
     TSTG rax, T_once_count
-    jmp _lang_reset                 # the translator's per-request cache
-
-# slot _var_find(name_ptr, name_len) — newest binding of the name, or 0.
-# Below an isolated frame (@each, components) only shared variables show.
-FN _var_find
-    ENTER 16
-    mov rbx, rdi
-    mov r12, rsi
-    TLDG r13, T_view_var_count
-    TLA r14, T_view_vars
-    TLDG rax, T_view_iso_base
-    mov [rsp], rax
-    TLDG rax, T_view_shared_count
-    mov [rsp + 8], rax
-1:  test r13, r13
-    jz 8f
-    mov rax, [rsp]
-    test rax, rax
-    jz 2f
-    cmp r13, rax
-    jne 2f
-    mov rcx, [rsp + 8]                  # jump down to the shared variables
-    cmp rcx, rax
-    cmovb rax, rcx
-    mov r13, rax
-    mov qword ptr [rsp], 0
-    test r13, r13
-    jz 8f
-2:  dec r13
-    imul r15, r13, VAR_SIZE
-    add r15, r14
-    cmp qword ptr [r15 + VAR_NLEN], r12
-    jne 1b
-    mov rdi, [r15 + VAR_NAME]
-    mov rsi, rbx
-    mov rdx, r12
-    call _mem_eq
-    test rax, rax
-    jz 1b
-    lea rax, [r15 + VAR_SLOT]
-    cmp qword ptr [rax], V_REF          # D6: bound by reference -> its cell
-    jne 9f
-    mov rax, [rax + SLOT_A]
-9:  LEAVE
-8:  xor eax, eax
-    LEAVE
-
-# slot _var_slot(name_ptr, name_len) — the binding in the current frame,
-# created if absent. A new binding starts as a copy of the same name from an
-# outer frame (PHP passes an include its parent's variables by value), else null.
-FN _var_slot
-    ENTER 16
-    mov rbx, rdi
-    mov r12, rsi
-    TLDG r13, T_view_var_count
-    TLA r14, T_view_vars
-1:  TLDG rax, T_view_frame_base
-    cmp r13, rax
-    jbe 5f
-    dec r13
-    imul r15, r13, VAR_SIZE
-    add r15, r14
-    cmp qword ptr [r15 + VAR_NLEN], r12
-    jne 1b
-    mov rdi, [r15 + VAR_NAME]
-    mov rsi, rbx
-    mov rdx, r12
-    call _mem_eq
-    test rax, rax
-    jz 1b
-    lea rax, [r15 + VAR_SLOT]
-    cmp qword ptr [rax], V_REF          # D6: bound by reference -> its cell
-    jne 4f
-    mov rax, [rax + SLOT_A]
-4:  LEAVE
-5:  mov rdi, rbx                        # outer binding to copy from?
-    mov rsi, r12
-    call _var_find
-    mov [rsp], rax
-    TLDG r13, T_view_var_count
-    cmp r13, MAX_VARS
-    jae 9f
-    imul r15, r13, VAR_SIZE
-    add r15, r14
-    mov [r15 + VAR_NAME], rbx
-    mov [r15 + VAR_NLEN], r12
-    xor eax, eax
-    mov [r15 + VAR_SLOT], rax
-    mov [r15 + VAR_SLOT + 8], rax
-    mov [r15 + VAR_SLOT + 16], rax
-    mov rcx, [rsp]
-    test rcx, rcx
-    jz 6f
-    mov rax, [rcx]
-    mov rdx, [rcx + 8]
-    mov rsi, [rcx + 16]
-    mov [r15 + VAR_SLOT], rax
-    mov [r15 + VAR_SLOT + 8], rdx
-    mov [r15 + VAR_SLOT + 16], rsi
-    cmp rax, V_ARRAY                    # a copy: neither holder owns it now
-    jne 6f
-    mov qword ptr [rdx + ARR_OWNER], 0
-6:  inc r13
-    TSTG r13, T_view_var_count
-    lea rax, [r15 + VAR_SLOT]
-    LEAVE
-9:  TLA rax, T_var_overflow
-    xor ecx, ecx
-    mov [rax], rcx
-    mov [rax + 8], rcx
-    mov [rax + 16], rcx
-    LEAVE
-
-# VAR* var_raw(name_ptr, name_len) — the current frame's own binding entry
-# (not dereferenced), or 0
-var_raw:
-    ENTER
-    mov rbx, rdi
-    mov r12, rsi
-    TLDG r13, T_view_var_count
-    TLA r14, T_view_vars
-1:  TLDG rax, T_view_frame_base
-    cmp r13, rax
-    jbe 8f
-    dec r13
-    imul r15, r13, VAR_SIZE
-    add r15, r14
-    cmp qword ptr [r15 + VAR_NLEN], r12
-    jne 1b
-    mov rdi, [r15 + VAR_NAME]
-    mov rsi, rbx
-    mov rdx, r12
-    call _mem_eq
-    test rax, rax
-    jz 1b
-    mov rax, r15
-    LEAVE
-8:  xor eax, eax
-    LEAVE
-
-# VAR* var_raw_make(name_ptr, name_len) — var_raw, the binding created by
-# _var_slot first when absent; 0 when the scope stack is full
-var_raw_make:
-    ENTER
-    mov rbx, rdi
-    mov r12, rsi
-    call var_raw
-    test rax, rax
-    jnz 9f
-    mov rdi, rbx
-    mov rsi, r12
-    call _var_slot
-    mov rdi, rbx
-    mov rsi, r12
-    call var_raw
-9:  LEAVE
-
-# cell _var_make_ref(name_ptr, name_len) — D6, `use (&$x)`: the current
-# frame's binding of the name becomes a reference (created as null when
-# absent); returns its cell, which the closure binds to the same name
-FN _var_make_ref
-    ENTER
-    call var_raw_make
-    test rax, rax
-    jz 8f
-    lea rbx, [rax + VAR_SLOT]
-    cmp qword ptr [rbx], V_REF
-    jne 1f
-    mov rax, [rbx + SLOT_A]
-    LEAVE
-1:  mov edi, SLOT_SIZE
-    call _arena_alloc
-    test rax, rax
-    jz 8f
-    mov rcx, [rbx]
-    mov rdx, [rbx + 8]
-    mov rsi, [rbx + 16]
-    mov [rax], rcx
-    mov [rax + 8], rdx
-    mov [rax + 16], rsi
-    cmp rcx, V_ARRAY                    # the cell now owns what the binding owned
-    jne 2f
-    cmp [rdx + ARR_OWNER], rbx
-    jne 2f
-    mov [rdx + ARR_OWNER], rax
-2:  mov qword ptr [rbx], V_REF
-    mov [rbx + 8], rax
-    mov qword ptr [rbx + 16], 0
-    LEAVE
-8:  TLA rax, T_var_overflow             # no room: a throwaway cell
-    LEAVE
-
-# void _var_bind_ref(name_ptr, name_len, cell) — D6: bind the name in the
-# current frame to a reference cell
-FN _var_bind_ref
-    ENTER
-    mov r13, rdx
-    call var_raw_make
-    test rax, rax
-    jz 9f
-    mov qword ptr [rax + VAR_SLOT], V_REF
-    mov [rax + VAR_SLOT + 8], r13
-    mov qword ptr [rax + VAR_SLOT + 16], 0
-9:  LEAVE
-
-# saved _view_frame_push() — open a frame (include, component)
-FN _view_frame_push
-    TLDG rax, T_view_frame_base
-    TLDG rcx, T_view_var_count
-    TSTG rcx, T_view_frame_base
-    ret
-
-# void _view_frame_pop(saved) — drop the frame's variables
-FN _view_frame_pop
-    TLDG rcx, T_view_frame_base
-    TSTG rcx, T_view_var_count
-    TSTG rdi, T_view_frame_base
-    ret
-
-# (saved, saved_iso) _view_frame_push_isolated() — a frame that sees only
-# the shared variables of the frames below (@each items, components)
-FN _view_frame_push_isolated
-    TLDG rax, T_view_frame_base
-    TLDG rdx, T_view_iso_base
-    TLDG rcx, T_view_var_count
-    TSTG rcx, T_view_frame_base
-    TSTG rcx, T_view_iso_base
-    ret
-
-# void _view_frame_pop_isolated(saved, saved_iso)
-FN _view_frame_pop_isolated
-    TLDG rcx, T_view_frame_base
-    TSTG rcx, T_view_var_count
-    TSTG rdi, T_view_frame_base
-    TSTG rsi, T_view_iso_base
-    ret
-
-# void _view_share_mark() — the variables bound so far are View::share()d:
-# isolated frames still see them. Call after binding the shared data.
-FN _view_share_mark
-    TLDG rcx, T_view_var_count
-    TSTG rcx, T_view_shared_count
-    ret
+    mov edi, HOOK_VIEW_RESET        # e.g. the translator's per-request cache
+    xor esi, esi
+    jmp _hooks_run
 
 # void _view_with_value(name_cstr, t, a, b) — bind in the current frame
 FN _view_with_value
@@ -1453,10 +1213,11 @@ FN _dir_parse
     call _view_file_of
     cmp rdx, rbx
     jne 8f
-3:  LA r15, _blade_directives
-4:  mov rdi, [r15 + DIR_NAME]
-    test rdi, rdi
-    jz 8f
+3:  REG_BOUNDS r15, rax, directives      # the directives registry (registry.inc)
+    mov [rsp + 32], rax
+4:  cmp r15, [rsp + 32]
+    jae 8f
+    mov rdi, [r15 + DIR_NAME]
     mov rsi, r13
     mov rdx, r14
     call _cstr_eq_ci
@@ -2072,14 +1833,13 @@ FN _if_tail
     cmp qword ptr [rax + DT_KIND], DK_CLOSE
     je 7f
     mov rcx, [rax + DT_ENTRY]
-    mov rcx, [rcx + DIR_HANDLER]
-    LA rdx, _bd_else_auth               # @elseauth / @elseguest (Auth/Guard)
-    cmp rcx, rdx
-    jne 2f
-    call _else_auth_cond
+    test qword ptr [rcx + DIR_FLAGS], DF_ELSE_COND  # a registered else-condition
+    jz 21f                              # (@elseauth: Auth/Bridge/View), DIRECTIVE_ELSE
+    call qword ptr [rcx + DIR_RAWEND]
     test rax, rax
     jz 1b
     jmp 7f
+21: mov rcx, [rcx + DIR_HANDLER]
 2:  LA rdx, _bd_else
     cmp rcx, rdx
     jne 1b
@@ -3978,3 +3738,35 @@ FN _response_ltrim_from
     inc rsi
     jmp 4b
 9:  ret
+
+# ---------------------------------------------------------------------------
+# bool _view_error_page(status, message_cstr) — the HOOK_ERROR_PAGE slot
+# (View/registry.s) abort() asks for its page: renders errors.<status> with
+# $message when that view exists (1), else 0 and abort() prints the plain
+# "<status> | <text>" line. Moved out of Http/Response in phase R.
+#   rbx status  r12 message; [rsp, 64) the view name
+# ---------------------------------------------------------------------------
+FN _view_error_page
+    ENTER 64
+    mov rbx, rdi
+    mov r12, rsi
+    mov rdi, rsp
+    LSTR rsi, "errors."
+    call _buf_cstr
+    mov rdi, rax
+    mov rsi, rbx
+    call _buf_uint
+    mov byte ptr [rax], 0
+    mov rsi, rax
+    sub rsi, rsp
+    mov rdi, rsp
+    call _view_exists
+    test rax, rax
+    jz 9f
+    LSTR rdi, "message"
+    mov rsi, r12
+    call _view_with_cstr
+    mov rdi, rsp
+    call _view
+    mov eax, 1
+9:  LEAVE

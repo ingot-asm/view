@@ -12,31 +12,35 @@ Conformance is measured against real Blade: `tests/blade/run.sh` renders
 
 | File | Role |
 |---|---|
-| `framework/include/view.inc` | shared constants: value types, slot/array/loop/var layouts |
+| `framework/include/core/value.inc` | shared constants: value types, slot/array/loop/var layouts (the value model) |
+| `framework/include/view.inc` | View's public header: directive records and the directive API |
 | `framework/Support/Value.<arch>.s` | PHP value semantics: conversion, comparison, arithmetic, arrays, access, JSON |
-| `framework/View/Expression.<arch>.s` | parses + evaluates PHP expressions and `@php` statements |
-| `framework/View/Helpers.<arch>.s` | the whitelisted PHP functions, builtin objects (`$loop`) |
-| `framework/View/functions.s` | shared data: function name → handler table |
-| `framework/View/directives.s` | shared data: directive name → handler, block role |
-| `framework/View/Blade.<arch>.s` | template renderer, directives, view-variable scope stack |
+| `framework/Support/Dispatch.<arch>.s` | calls through the registries: `_call_function` (helpers, statics), `_call_method` / `_obj_prop` / `_obj_to_str` (methods, props, classes), `_val_call` (see "Dispatch and the Lang registries") |
+| `framework/Lang/Expression.<arch>.s` | parses + evaluates PHP expressions and `@php` statements, closures, exceptions |
+| `framework/Lang/Helpers.<arch>.s` | the whitelisted generic PHP functions (strings, arrays, math, json, `is_*`, `Str::`) |
+| `framework/Lang/Scope.<arch>.s` | the variable scope stack (`_var_find`, `_var_slot`, frames) |
+| `framework/Lang/registry.s`, `framework/Lang/exceptions.s` | shared data: Lang's helpers, closure/exception classes; the exception class table |
+| `framework/View/Blade.<arch>.s` | template renderer, Blade's directives, `view()->with()` |
+| `framework/View/Loop.<arch>.s` | `$loop`'s properties |
 | `framework/View/Components.<arch>.s` | `<x-…>` component and slot tags, the attribute bag, `@props`, `@aware` |
-| `framework/View/Session.<arch>.s` | `csrf_token()` `csrf_field()` `method_field()` `old()` `session()`, `$errors`, `@csrf` `@method` `@error` `@session` |
-| `framework/Auth/Guard.<arch>.s` | `auth()`, `@auth` `@guest` `@elseauth` `@elseguest` (and the login itself) |
+| `framework/View/registry.s` | shared data: Blade's directives, `$loop` / `$attributes` / `$slot` classes, the error page hook |
+| `framework/Session/Bridge/View/Session.<arch>.s` | the Session/View bridge: `csrf_token()` `csrf_field()` `method_field()` `old()` `session()`, `$errors`, `@csrf` `@method` `@error` `@session` |
+| `framework/Auth/Guard.<arch>.s` | `auth()` (and the login itself); `@auth` `@guest` `@elseauth` `@elseguest` are the Auth/View bridge, `Auth/Bridge/View/` |
 | `framework/Session/Store.<arch>.s`, `framework/include/session.inc` | the session store the two above read (see "Sessions, CSRF, validation, auth") |
-| `framework/Translation/Translator.<arch>.s` | `__()` `trans()` `trans_choice()` `app()`, `@lang` `@endlang` `@choice` (see "Translations") |
+| `framework/Translation/Translator.<arch>.s` | `__()` `trans()` `trans_choice()` `app()`; `@lang` `@endlang` `@choice` are the Translation/View bridge, `Translation/Bridge/View/` (see "Translations") |
 | `framework/Translation/plurals.s` | shared data: the locale lists of the plural rules |
 | `framework/Support/Float.<arch>.s` | IEEE doubles with PHP's semantics: formatting, parsing, rounding (see "Floats") |
 | `framework/Support/Libm.<arch>.s`, `framework/Support/libm_data.s` | musl's libm (`pow`, `exp`, `log`, trig, ...), bit for bit (see "Libm") |
 | `framework/Support/Json.<arch>.s` | `json_decode` (the translator's file reader, and the `json_decode()` helper) |
 | `framework/Database/Sqlite/*.<arch>.s`, `framework/include/{sqlite,sql}.inc` | the native SQLite engine: storage (pager, b-trees, records, schema, journal, `db:dump`) and SQL (lexer → parser → resolver → planner → executor, functions, writes, triggers); thread-safe (see "SQLite storage", "SQL engine", "SQL engine — threads") |
-| `framework/Support/{Chunks,Heap,Memory}.<arch>.s`, `framework/include/mem.inc` | the memory manager: chunk pool, persistent heap, per-thread request arena, PHP's memory-limit fatal (see "Memory") |
-| `framework/Foundation/Threads.<arch>.s`, `framework/Support/Sync.<arch>.s`, `framework/include/thread.inc` | the server's thread pool, per-thread contexts, mutexes and atomics (see "Threads") |
-| `app/View/components.s` | shared data: class components (tag name → asm handler) |
+| `framework/Support/{Chunks,Heap,Memory}.<arch>.s`, `framework/include/core/mem.inc` | the memory manager: chunk pool, persistent heap, per-thread request arena, PHP's memory-limit fatal (see "Memory") |
+| `framework/Foundation/Threads.<arch>.s`, `framework/Support/Sync.<arch>.s`, `framework/include/core/thread.inc`, `framework/include/<module>/tvars.inc` | the server's thread pool, per-thread contexts, mutexes and atomics (see "Threads") |
+| `app/View/components.s` | shared data: class components (`BLADE_COMPONENT`: the `components` registry) |
 
 ## Values
 
 A value is three words `(type, a, b)`, returned in `x0, x1, x2` and stored in
-memory as a 24-byte **slot** `[type, a, b]`. Types (`view.inc`):
+memory as a 24-byte **slot** `[type, a, b]`. Types (`core/value.inc`):
 
 | type | a | b | PHP equivalent |
 |---|---|---|---|
@@ -57,11 +61,45 @@ All memory for values comes from the per-request arena (`_arena_alloc`).
 
 ### Arrays
 
-Header (`ARR_*`, 48 bytes) + contiguous entries (`ENT_*`, 48 bytes: key slot,
+Header (`ARR_*`, 56 bytes) + contiguous entries (`ENT_*`, 48 bytes: key slot,
 value slot) in insertion order. Keys are `V_INT` or `V_STR`, normalised the
 PHP way: decimal-integer strings (`"7"`, not `"07"`) become ints, bools become
-0/1, floats truncate like `(int)`, null becomes `""`. Lookup is a linear scan. `ARR_NEXT` is the next key for
+0/1, floats truncate like `(int)`, null becomes `""`. `ARR_NEXT` is the next key for
 `$a[] = ...` (max int key + 1, at least 0).
+
+**Key index (V1).** Below 8 entries (`ARR_IX_MIN`) lookup is a linear scan.
+From 8 on, `ARR_INDEX` points at a hash index over the entries, so keyed
+reads and writes are O(1) and building an n-entry array is O(n), not O(n²)
+(200k keyed inserts: 39 s before, 0.22 s after). The threshold was measured:
+4, 8 and 16 entries are indistinguishable for small arrays (the interpreter
+dominates), 8 is where a scan starts to cost.
+
+- *Layout* (`IX_*`, Value.<arch>.s only): table mask, the `ARR_COUNT` and
+  `ARR_ENTRIES` it was built for (a snapshot), then a power-of-two table of
+  u64 cells (≥ 2 × `ARR_CAP`, so load ≤ ½): low 32 bits the entry position + 1
+  (0 = empty), high 32 the key hash. Open addressing, linear probing; a cell
+  matches when hash, key type and key are equal. Positions, not pointers: the
+  entries stay the one ordered store (iteration never touches the index).
+- *Hash*: `V_INT` keys by a Fibonacci multiply (× 0x9E3779B97F4A7C15, top
+  32 bits); `V_STR` keys by FNV-1a 64 folded to 32 bits. Same on both arches.
+- *Maintained by the one append path* (`val_arr_append`, behind `_arr_slot`
+  and `_arr_push`): a current index gets the new entry filed; a missing, stale
+  or too-full one is rebuilt (so growing the entries — a new buffer — rebuilds
+  once per doubling: amortised O(1)). `_arr_clone` (and so `_arr_cow`) copies a
+  current index, or builds one; `c_assign` (Collection) hands it over with
+  the entries it moves. The index comes from `val_alloc`, the allocator that
+  makes the array's entries; out of memory just leaves the array unindexed.
+- *Invariant — trusted only while its snapshot matches*: a lookup uses the
+  index only when `IX_COUNT = ARR_COUNT` and `IX_ENTRIES = ARR_ENTRIES`, else
+  it scans. So writers that remove entries in place (Collection `forget`,
+  `pull`, `pop`, `shift`, `@endsession`'s pop, `explode`'s negative limit) need
+  nothing: the count changes and the next append rebuilds. A writer that
+  rewrote keys in place *without* changing `ARR_COUNT` would have to store 0 in
+  `ARR_INDEX` — there is none today (sorts build new arrays).
+- *Threads*: only writers (appends, clones) build or change an index — a
+  lookup never does. Arrays shared read-only between threads (the lang cache,
+  boot-time data) were indexed when they were built, by their builder, and
+  are only read after.
 
 **Copy-on-write.** PHP arrays are values. `ARR_OWNER` holds the address of the
 one slot allowed to mutate the array in place. A write through slot `S` calls
@@ -235,7 +273,7 @@ equal — on arm64 (qemu) and natively on x86-64; the engine's NaN-producing
 arithmetic (`+ - * / ** fmod fdiv log(x, b)` and negation on specials and
 NaN payloads) gives identical bits on both arches and in PHP.
 
-## Expression.<arch>.s
+## Lang/Expression.<arch>.s
 
 | Function | Signature | Notes |
 |---|---|---|
@@ -277,7 +315,7 @@ division by zero, ...) set `_val_error` via `_val_set_error`; evaluation then
 returns `V_NULL` as soon as practical.
 
 Arrow functions (D5): `fn (params) => expr` (also `FN`, case-insensitive) is a value of
-`V_OBJECT OBJ_CLOSURE`, b = CLOSURE* (view.inc: body source span, parameters with
+`V_OBJECT OBJ_CLOSURE`, b = CLOSURE* (core/value.inc: body source span, parameters with
 optional default-expression spans, captured variables). Parameter type hints, `?`,
 `|`, `&` and a `: type` return type are skipped. The body and the defaults are parsed
 with the skip flag up (nothing runs) and kept as source; the variables the body
@@ -307,7 +345,7 @@ go through `_val_call` as before.
 
 | Function | Signature | Notes |
 |---|---|---|
-| `_val_call` | `(t,a,b, argv, argc) → (t,a,b)` | a closure, or a function named by a string (`'strtoupper'`); anything else throws Error "Value not callable". **The** way asm calls a PHP callable (Collection, array_map, array_filter) |
+| `_val_call` | `(t,a,b, argv, argc) → (t,a,b)` | (`Support/Dispatch`) an object whose class has `CLS_INVOKE` (a closure: `_closure_call`), or a function named by a string (`'strtoupper'`); anything else throws Error "Value not callable". **The** way asm calls a PHP callable (Collection, array_map, array_filter) |
 | `_closure_call` | `(CLOSURE*, argv, argc) → (t,a,b)` | by kind: arrow → `_expr_eval`, body → `Ls_run_body`, named → `_call_function` |
 | `_var_make_ref` | `(name_ptr, name_len) → cell` | Blade.<arch>.s; current frame's binding → `V_REF` (created as null when absent) |
 | `_var_bind_ref` | `(name_ptr, name_len, cell)` | Blade.<arch>.s |
@@ -328,9 +366,9 @@ an array iterates a snapshot (the array loses its owner: a write in the body
 copies); over a Collection it iterates the live object.
 
 Exception objects (D6): `new X($message = '', $code = 0, $previous = null)` for the
-classes of `View/exceptions.s` (`_exc_classes`: name, parent — Throwable, Exception,
+classes of `Lang/exceptions.s` (`_exc_classes`: name, parent — Throwable, Exception,
 Error and the SPL / engine / Illuminate\Database / Illuminate\Support ones Laravel
-throws) is `V_OBJECT OBJ_EXCEPTION` (12), b = EXC record (view.inc: class cstr,
+throws) is `V_OBJECT OBJ_EXCEPTION` (12), b = EXC record (core/value.inc: class cstr,
 message, code slot, previous slot). Methods `getMessage()`, `getCode()`,
 `getPrevious()`; `get_class()`. `throw expr` is an expression (also in arrow
 functions): it sets `T_val_error` / `T_val_exc` from the object and keeps the
@@ -357,47 +395,88 @@ Assignment copies: a stored `V_ARRAY` gets its owner cleared (copy-on-write).
 `$x[] = v` and `$x['k'] = v` autovivify missing/null variables and keys into
 empty arrays.
 
-Variables are reached only through Blade's scope stack (`_var_find`,
+Variables are reached only through Lang's scope stack (`_var_find`,
 `_var_slot`). Function calls go to `_call_function`, method calls to
 `_call_method`, property reads to `_val_prop`.
 
-## Helpers.<arch>.s + functions.s
+**Modules** (phase R, `MODULES.md`): Support (values, dispatch) ← Lang
+(expressions, helpers, scope) ← View (Blade, components). Other modules plug
+in through registries — helpers, methods, classes, directives — never by
+being named in View; their template glue lives in bridges
+(`<Module>/Bridge/View/`).
+
+## Dispatch and the Lang registries
+
+`Support/Dispatch.<arch>.s` resolves every call by name through the
+registries (`include/registry.inc`; see "Registries"). Each module registers
+its own — nothing in View or Lang names Translation, Auth, Session or
+Database.
 
 | Function | Signature | Notes |
 |---|---|---|
-| `_call_function` | `(name_ptr,name_len, argv,argc) → (t,a,b)` | looks the name up case-insensitively in `_blade_functions` (functions.s). `argv` → `argc` consecutive slots. Unknown → error |
-| `_call_method` | `(recv_slot*, name_ptr,name_len, argv,argc) → (t,a,b)` | methods on builtin objects |
-| `_obj_prop` | `(t,a,b, name_ptr,name_len) → (t,a,b)` | properties of builtin objects |
-| `_obj_to_str` | `(t,a,b) → (ptr,len)` | string conversion of builtin objects |
+| `_call_function` | `(name_ptr,name_len, argv,argc) → (t,a,b)` | the `helpers` record of that name (case-insensitive); else, for `Prefix::rest`, the `statics` record of `Prefix::` gets `(rest_ptr, rest_len, argv, argc)` (`DB::select` → `_db_facade`); else error "Call to undefined function", null. `argv` → `argc` consecutive slots |
+| `_helper_find` | `(name_ptr,name_len) → record \| 0` | the hash index (below); `is_callable('name')` |
+| `_call_method` | `(recv_slot*, name_ptr,name_len, argv,argc) → (t,a,b)` | a Collection (`ARRF_COLL`) → `_coll_method`; a `V_OBJECT` whose class has `CLS_METHOD` → that (`OBJ_DBCONN` → `_db_method`); else the `methods` record (class, name): `handler(recv_slot, argv, argc)`; else "Call to undefined method", null |
+| `_obj_prop` | `(t,a,b, name_ptr,name_len) → (t,a,b)` | the `props` record (class, name): `getter(instance)`; `V_UNDEF` when unknown |
+| `_obj_to_str` | `(t,a,b) → (ptr,len)` | the class's `CLS_TOSTR`, else `""` |
+| `_obj_class` | `(class_id) → record \| 0` | leaf; the `classes` record |
+| `_val_call` | `(t,a,b, argv,argc) → (t,a,b)` | see Lang/Expression |
 
-`functions.s` is shared data, one line per function, built with the
-`BLADE_FUNCTION "name", handler` macro (ingot.inc); `Str::limit` is just the
-name `"Str::limit"`. A handler is `(t,a,b) handler(argv, argc)`.
+**The helpers index.** `_helpers_boot` (a `HOOK_BOOT` hook, order -100,
+registered by `Support/registry.s`) hashes every `helpers` record into a
+512-slot open-addressing table (FNV-1a over the ASCII-lowercased name,
+linear probing; on a duplicate name the higher order wins). It runs in
+`_kernel_main` before any thread exists and is read-only afterwards, so
+lookups take no lock. With more than 256 records it is not built and
+`_helper_find` walks the section. `methods`, `props` and `classes` are small
+and scanned (class id first).
+
+**Who registers what** (`registry.s` in each folder):
+
+| Module | Helpers | Classes (methods / props) |
+|---|---|---|
+| Lang | the generic functions (types, arrays, strings, math, `json_*`, `Str::*`) | `OBJ_CLOSURE` "Closure" (`CLS_INVOKE` `_closure_call`), `OBJ_EXCEPTION` (`CLS_NAMEOF` `_exc_class_name`; `getMessage getCode getPrevious`) |
+| Support | `collect`, `Collection::make wrap empty times range` | — (a Collection is a flagged array, dispatched in Support) |
+| Database | statics `DB::` → `_db_facade` | `OBJ_DBCONN` "Illuminate\\Database\\SQLiteConnection", `CLS_METHOD` `_db_method` |
+| Translation | `__ trans trans_choice app` | `OBJ_APP`, `OBJ_TRANSLATOR` |
+| Auth | `auth` | `OBJ_AUTH` |
+| Session/Bridge/View | `csrf_token csrf_field method_field old session` | `OBJ_ERRORS`, `OBJ_SESSION` |
+| View | — | `OBJ_LOOP` (props), `OBJ_ATTRS` `OBJ_SLOT` `OBJ_APPEND` (`CLS_TOSTR` `_comp_obj_to_str`; methods; `$slot->attributes`) |
+
+`get_class($o)`: stdClass and Collection for flagged arrays; for a builtin
+object its class's `CLS_NAMEOF(instance)` or `CLS_NAME`; a class with neither
+(e.g. `$loop`) throws the TypeError, as before. `is_callable`: an object with
+`CLS_INVOKE`, or a string `_helper_find` knows.
+
+A handler is `(t,a,b) handler(argv, argc)` (`Lang/Helpers` documents the
+`HANDLER` / `ARG` / `Lh_*` conventions). `Str::limit` is just the name
+`"Str::limit"`.
 
 `$loop` (`OBJ_LOOP`, b = LOOP*): `index iteration remaining count first last
 even odd depth parent` (parent → the enclosing loop object, or null).
 
-Session-backed objects (methods in `h_methods`, handlers in `Session` /
-`Guard`; their string form is `""`, they are always truthy):
+Session-backed objects (methods registered by Session/Bridge/View, Auth;
+their string form is `""`, they are always truthy):
 - `$errors` (`OBJ_ERRORS`, a `ViewErrorBag` forwarding to its default bag):
   `has(key = null)` (null → `any()`), `any`, `first(key = null)` (`""` if none),
   `get(key)` and `all()` (lists), `count`, `isEmpty`, `isNotEmpty`,
   `getBag(name)` (the one bag). Shared into every view as `errors`.
 - `session()` (`OBJ_SESSION`): `get(key, default)`, `has(key)`, `token()`.
 - `auth()` / `auth(guard)` (`OBJ_AUTH`): `check`, `guest`, `id` (int or null),
-  `user` (a `V_ROW` of `_User_table`: `->id ->name ->email`, or null),
+  `user` (a `V_ROW` of the user provider's table: `->id ->name ->email`, or null),
   `guard(name)` (itself; there is one guard).
 
 - `app()` (`OBJ_APP`): `getLocale`, `currentLocale`, `isLocale(l)`.
-- `DB::…` (D5): every function name that starts with `DB::` goes to `_db_facade`
-  (Database/Connection); `V_OBJECT OBJ_DBCONN` objects' methods go to `_db_method`. See
+- `DB::…` (D5): a function name starting `DB::` (no helper has it) goes to
+  `_db_facade` (the `statics` registry, Database/registry.s); `V_OBJECT
+  OBJ_DBCONN` objects' methods go to `_db_method` (`CLS_METHOD`). See
   "Database connection (D5)".
 - `array_map(callback, array)` (D5): one array, keys kept; callback null → the array.
 - `app('translator')` / `trans()` (`OBJ_TRANSLATOR`): `get(key, replace,
   locale)`, `choice(key, number, replace, locale)`, `has(key, locale)`,
   `getLocale`. Handlers in `Translation/Translator`.
 
-Number functions (functions.s, Helpers): `floatval`/`doubleval`, `is_float`/`is_double`,
+Number functions (Lang/Helpers): `floatval`/`doubleval`, `is_float`/`is_double`,
 `is_numeric`, `intval`, `round`, `floor`, `ceil`, `fmod`, `fdiv`, `intdiv`,
 `abs`, `min`, `max`, `pi`, `sqrt`, `pow`, `exp`, `expm1`, `log`, `log10`,
 `log1p`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `sinh`,
@@ -407,14 +486,16 @@ Number functions (functions.s, Helpers): `floatval`/`doubleval`, `is_float`/`is_
 coerced like PHP's `int|float` / `float` / `int` parameters (numeric strings
 only; anything else is an error).
 
-Functions (functions.s): `csrf_token()` (`V_STR`; starts a session if needed),
+Functions (Session/Bridge/View, Auth): `csrf_token()` (`V_STR`; starts a session if needed),
 `csrf_field()` / `method_field(m)` (`V_HTML`, Laravel's markup, `m` not
 escaped), `old(key, default)` (`old()` → array of all old input),
 `session(key, default)` / `session()`, `auth()`. Session values are strings,
 copied into the arena when read.
 
-## Blade.<arch>.s — scope
+## Lang/Scope.<arch>.s — scope
 
+The scope stack is Lang's (expressions read and write it; View, tinker and
+closures use it); `_view_reset` (View) empties it per request.
 `_view_vars` is a stack of `VAR_SIZE` entries (name ptr, name len, value slot)
 with `_view_var_count` and `_view_frame_base` (first entry of the current frame).
 
@@ -441,9 +522,13 @@ Rendering rules that match compiled Blade:
 
 ## Blade.<arch>.s — directives
 
-`directives.s` lists every directive with `BLADE_DIRECTIVE "name", handler,
-flags[, "raw-end"]` (ingot.inc). An entry is `DIR_SIZE` (32) bytes:
-name cstr (lower case), handler, flags, raw-end cstr or 0. Flags are the
+Directives are the `directives` registry: each module registers its own
+with `DIRECTIVE "name", handler, flags[, "raw-end"]` (`registry.inc`) —
+Blade's in `View/registry.s`, the others in their bridges
+(`Auth/Bridge/View`, `Session/Bridge/View`, `Translation/Bridge/View`). A
+record is `DIR_SIZE` (32) bytes: name cstr (lower case: the lookup lowercases
+only the template's side), handler, flags, raw-end cstr / else-condition fn
+/ 0. One record per name (link order never matters). Flags are the
 directive's *kind* in block structure, optionally conditional on arguments:
 
 | kind | meaning | examples |
@@ -477,7 +562,11 @@ OPEN/CLOSE depth (skipping `{{-- --}}`, `@@`, and RAW contents) and stops at
 the next depth-0 MID or CLOSE; `_dir_skip_block` stops only at the CLOSE.
 
 **Conditionals** keep no state: `_if_tail(cond, end)` either continues into
-the body or scans for the first `@elseif` that holds / `@else` / the CLOSE.
+the body or scans for the first `@elseif` that holds / `@else` / a
+`DF_ELSE_COND` MID whose condition holds / the CLOSE. `DIRECTIVE_ELSE "name",
+handler, cond` registers such a MID (`DK_MID|DF_ELSE_COND`, the record's
+last quad is `bool cond()`, called with the MID in `_dir_tok`): `@elseauth`
+and `@elseguest` are two.
 An `@else`/`@elseif` reached while executing means the branch before it ran:
 skip to the CLOSE. CLOSE directives of conditionals do nothing (`_bd_end`).
 
@@ -512,6 +601,24 @@ parts are re-joined into `json_encode(p0, p1, p2|512)` and evaluated.
 the alternative kind when the arguments contain a top-level comma —
 `@section('a')` opens a block, `@section('a', 'text')` is a statement (same
 for `@push`, `@prepend`).
+
+### The directive API
+
+What a directive handler outside View may use (documented in `view.inc`,
+"Directive API"; these are the only View symbols the bridges call):
+
+| Symbol | Signature | Use |
+|---|---|---|
+| `T_dir_tok` (`DT_*`) | per-thread | the parsed directive: name, `DT_ARGS`/`DT_ALEN`, `DT_AFTER`, `DT_KIND` |
+| `_dir_args` | `() → ARR* \| 0` | the arguments evaluated as a PHP argument list |
+| `_arg` / `_arg_str` / `_arg_arr` | `(ARR*, i) → (t,a,b) / (ptr,len) / ARR* \| 0` | one evaluated argument (null / "" / 0 when missing) |
+| `_tok_next` | `(end) → cursor` | a statement's continuation: `DT_AFTER` with one newline eaten |
+| `_if_tail` | `(cond, end) → cursor` | an `@if`-like opener's continuation |
+| `_bd_else` / `_bd_end` | handlers | reuse for `@else`-like MIDs / conditional CLOSEs |
+| `_cap_begin` / `_cap_end` | `(name_ptr, name_len)` / `() → (name_ptr \| 0, name_len, content_ptr, content_len)` | capture the block's output (`@lang` … `@endlang`) |
+| `_echo_value_e` / `_echo` (Http) | `(t,a,b)` / `(ptr, len)` | output, escaped / raw |
+| `_var_find` / `_var_slot` (Lang) | | the bookkeeping variables Blade compiles to (`$message`, `$value`) |
+| `_cm_report` (Support) | `(msg_cstr, name_ptr, name_len)` | "Blade: msg [name]." on stderr |
 
 ## Blade.<arch>.s — views, layouts, sections, stacks
 
@@ -603,7 +710,7 @@ bag only. `x-dynamic-component` takes its `component` attribute as the name
 and sanitizes every remaining attribute (they become bound in Blade).
 
 **Rendering** (`_comp_component`), in Blade's order:
-1. resolve: `_blade_components` (class), else the anonymous view
+1. resolve: the `components` registry (class, `BLADE_COMPONENT`), else the anonymous view
    `components.<name>`, `components.<name>.index`, `components.<name>.<last>`;
    neither → `Blade: Unable to locate a class or view for component [name].`
    on stderr, nothing rendered;
@@ -664,10 +771,12 @@ handler, "param1,param2"` in `ingot.inc`) — e.g.
 `app/View/Components/Greeting.<arch>.s`; its PHP twin lives in
 `tests/blade/oracle/components.php` so the oracle renders the same thing.
 
-## Session.<arch>.s, Guard.<arch>.s — directives
+## The View bridges — Session, Auth directives
 
 They compile like Blade, and keep their bookkeeping in view variables
-(`_var_find` / `_var_slot`), exactly as the PHP Blade generates:
+(`_var_find` / `_var_slot`), exactly as the PHP Blade generates. Code in
+`Session/Bridge/View/` and `Auth/Bridge/View/`, registered in each bridge's
+`registry.s`; a bridge is linked only with both of its modules:
 
 - `@csrf` → `echo csrf_field()`; `@method(m)` → `echo method_field(m)`
   (statements: they eat a newline).
@@ -681,10 +790,10 @@ They compile like Blade, and keep their bookkeeping in view variables
 - `@session(key)` / `@endsession`: the same with `$value` and the array
   `$__sessionPrevious` (push; `array_pop` on end, unset when empty).
 - `@auth` / `@guest` (`DK_OPEN`, an optional guard name is ignored), closed by
-  `@endauth` / `@endguest` (`_bd_end`). `@elseauth` / `@elseguest` are `DK_MID`
-  entries with the handler `_bd_else_auth`; `_if_tail` recognises that handler
-  and asks `_else_auth_cond()` (it reads the name in `_dir_tok`) whether the
-  branch holds.
+  `@endauth` / `@endguest` (`_bd_end`). `@elseauth` / `@elseguest` are
+  `DIRECTIVE_ELSE` records (handler `_bd_else_auth`, condition
+  `_else_auth_cond()`, which reads the name in `_dir_tok`); `_if_tail` asks the
+  condition whether the branch holds.
 
 ## Translations
 
@@ -692,7 +801,8 @@ They compile like Blade, and keep their bookkeeping in view variables
 with the JSON loader only. Lines are `<LANG_PATH>/<locale>.json` (`LANG_PATH`
 defaults to `lang`; `tests/blade/run.sh` sets `tests/blade/lang`, like the
 oracle), decoded with `_json_decode(…, assoc = 1)` into a PHP array and cached
-per request (up to 4 locales; `_view_reset` tail-calls `_lang_reset`). The
+per request (up to 4 locales; `_view_reset` runs `HOOK_VIEW_RESET`, which the
+Translation/View bridge registers `_lang_reset` for). The
 locale is `APP_LOCALE` (`"en"` when unset or empty); `APP_FALLBACK_LOCALE`
 (unset = none, as in the oracle) only matters to `choice()`. A locale
 containing `/`, `\`, `..` or NUL has no file; invalid JSON is reported on
@@ -719,7 +829,8 @@ is null, `trans(null)` the translator. `@lang(args)` / `@choice(args)` echo
 `get(...)` / `choice(...)` **unescaped**; `@lang` without arguments or with a
 first argument starting `[` is Blade's `startTranslation`: `_cap_begin`, and
 `@endlang` echoes `get(trim(captured), replacements)`. All three are
-statements (`_tok_next`), `DK_NONE` in the table.
+statements (`_tok_next`), `DK_NONE` records of the Translation/View bridge
+(`Translation/Bridge/View/`).
 
 **`_json_decode(ptr, len, assoc) → (t,a,b)`** (`Support/Json`): PHP's
 `json_decode`: objects → arrays (assoc) or `ARRF_OBJECT` arrays; `null` on any
@@ -747,17 +858,17 @@ last-write-wins, as Laravel's default (non-blocking) sessions (see "Threads").
 
 | Function | Signature | Notes |
 |---|---|---|
-| `_session_reset` | `()` | per request / `view:render` |
+| `_session_reset` | `()` | per request / `view:render` (through `_session_start(mode)`, the `HOOK_REQUEST_START` hook) |
 | `_StartSession` | `() → 0` | the `ingot_session` cookie's session, if it is in the table: age its flash data (records with age 1 are dropped, the rest get age 1), touch it |
 | `_session_ensure` | `() → slot \| 0` | create the session if there is none (cookie queued) |
-| `_session_finish` | `()` | `Set-Cookie` if the session is new or its id changed |
+| `_session_finish` | `()` | `Set-Cookie` if the session is new or its id changed (`HOOK_REQUEST_HANDLED`) |
 | `_session_token` | `() → (ptr, len)` | csrf token (ensures a session) |
 | `_session_find` | `(kind, kptr, klen, from) → (vptr, vlen, next)` | first record at or after data offset `from` with that kind (`SK_ANY` = put or flash) and key (kptr 0 = any); `next` = offset after it, or -1. The value points into the session |
 | `_session_put` | `(kind, kptr, klen, vptr, vlen) → ok` | copies; put/flash replace the key's put/flash value, old replaces, errors append |
 | `_session_forget` | `(kind, kptr, klen)` | kptr 0 = every key of that kind |
 | `_session_flash_cstr` | `(key_cstr, value_cstr) → ok` | |
 | `_session_regenerate` / `_session_invalidate` | `()` | new id + token (keeping / dropping the data and user) |
-| `_web_middleware` | `() → handled` | `_StartSession` + `_VerifyCsrfToken`, skipped for `/api`; the kernel runs it after a route matched |
+| `_web_middleware` | `() → handled` | `_StartSession` + `_VerifyCsrfToken`, skipped for `/api`; registered as `MW_WEB` middleware, which the router runs after a route matched |
 | `_VerifyCsrfToken` | `() → handled` | non-reading methods need `_token` input or `X-CSRF-TOKEN` = the token (`_ct_eq`), else `_abort(419)` |
 | `_ct_eq` | `(a, b, len) → bool` | constant time |
 | `_ct_eq_slice` | `(secret, slen, given, glen) → bool` | time depends on `slen` only |
@@ -785,7 +896,7 @@ oracle (`tests/blade/oracle/session.php`) and `view:render` (`run.sh` sets
 
 One memory manager for the whole process: `framework/Support/Chunks.<arch>.s`
 (the chunk pool), `Memory.<arch>.s` (the request arena, the fatal-error
-bailout), `Heap.<arch>.s` (the persistent heap); layouts in `mem.inc`. It
+bailout), `Heap.<arch>.s` (the persistent heap); layouts in `core/mem.inc`. It
 grows on demand and is capped by budgets read from `.env` at boot
 (`_mem_boot`, after `_env_load`):
 
@@ -883,10 +994,87 @@ database file syscalls: `_open3`, `_sys_pread`/`_sys_pwrite`/`_sys_fsync`/
 `_sys_ftruncate`/`_sys_unlink`, `_fstat_size`, `_fcntl_lock`, `_now_us`; see
 the `framework/Platform/*` headers).
 
+## Registries (phase R)
+
+A registry is a linker section that any object file adds fixed-size records
+to; code reads it between its start and end at run time. So each module
+registers its own commands, hooks, drivers, helpers, methods, classes and
+directives, and a table is exactly what got linked. `include/registry.inc` (in every file through `ingot.inc`) holds
+the entry macros; `Support/Registry.<arch>.s` the lookups;
+`Support/registry.s` declares each section empty, so its bounds exist even
+when nothing registers.
+
+| Target | Section | Bounds |
+|---|---|---|
+| ELF (linux arm64, x86-64) | `ingot_<name>`, `"aw"`, 8-aligned | `__start_ingot_<name>` / `__stop_ingot_<name>` (GNU ld, for sections whose name is a C identifier) |
+| Mach-O (darwin arm64) | `__DATA,__ig_<name>` (section names ≤ 16 chars) | `section$start$__DATA$__ig_<name>` / `section$end$…` (ld64, ld64.lld; quoted in assembly) |
+
+`REGISTRY_SECTION name` (`os.inc`) switches to the section;
+`REG_BOUNDS rs, re, name` (`arch.inc`) loads both bounds — arm64
+`adrp`/`add` (`@PAGE`/`@PAGEOFF` on Darwin, `:lo12:` on Linux), x86-64
+`lea [rip + …]`. The entry macros are arch-neutral data, for the
+architecture-neutral files (`<Module>/registry.s`); they leave the
+registry's section current.
+
+Records are 3 quads (`REG_ENTRY` = 24) except `classes` (`CLS_SIZE` 48)
+and `directives` (`DIR_SIZE` 32):
+
+| Registry | Record | Macro | Lookup |
+|---|---|---|---|
+| `hooks` | `{kind, order, fn}` | `HOOK kind, order, fn` | `_hooks_run(kind, arg)`: every `fn(arg)` of the kind, ascending order; `_hook_find(kind) → fn \| 0`: the highest order (a slot an app can override) |
+| `commands` | `{name_cstr, fn, order}` | `COMMAND "name", fn[, order]`, `COMMAND_SYM name_sym, fn[, order]` | `_command_find(name_cstr) → fn \| 0`, the highest order on a duplicate name; `fn(argc, argv) → exit status` |
+| `drivers` | `{name_cstr, table, 0}` | `DRIVER "kind.name", table` | `_driver_find(name_cstr) → table \| 0` |
+| `helpers` | `{name_cstr, fn, order}` | `HELPER "name", fn[, order]` | `_helper_find`, `_call_function` (Support/Dispatch): hash index built at boot |
+| `statics` | `{prefix_cstr, fn, order}` | `STATICS "Prefix::", fn[, order]` | `_call_function` when no helper has the full name: `fn(rest_ptr, rest_len, argv, argc)` |
+| `methods` | `{class, name_cstr, fn}` | `METHOD OBJ_X, "name", fn` | `_call_method`: `fn(recv_slot, argv, argc)` |
+| `props` | `{class, name_cstr, fn}` | `PROP OBJ_X, "name", fn` | `_obj_prop`: `fn(instance)` |
+| `classes` | `{id, name, nameof, tostr, method, invoke}` (`CLS_*`) | `OBJ_CLASS OBJ_X[, name_sym][, nameof=][, tostr=][, method=][, invoke=]` | `_obj_class(id)`; see "Dispatch and the Lang registries" |
+| `directives` | `{name, handler, flags, rawend \| cond}` (`DIR_*`) | `DIRECTIVE "name", handler, flags[, "raw-end"]`, `DIRECTIVE_ELSE "name", handler, cond` | `_dir_parse` (View/Blade) |
+| `routes` (app) | `{method, uri, handler, action, name, order}` (`RT_*`, `ROUTE_SIZE` 48) | `ROUTE method, "uri", handler, "action", "name"[, order]`; apps: `Route_get "/uri", Ctrl, action, "name"` (`ingot.inc`) | `_router_match`, `_routes_print`, `_route_count` (Routing); sorted at boot |
+| `middleware` | `{fn, order, group}` (`MW_GLOBAL`, `MW_WEB`) | `MIDDLEWARE fn[, order][, group]` | `_middleware_run(group)` (Http): the kernel runs `MW_GLOBAL` before routing, the router `MW_WEB` after a match; sorted at boot |
+| `components` (app) | `{tag_cstr, handler, params_cstr}` | `COMPONENT "tag", handler, "params"`; apps: `BLADE_COMPONENT` | `_cm_registry` (View/Components) |
+| `users` (app) | `{table, passwords, order}` | `USER_PROVIDER table, passwords[, order]` | `_auth_users` (Auth/Guard): the highest order, else an empty table |
+
+Lookups are stateless scans of the section (a handful of records each).
+Three registries are prepared once by a boot hook, before any thread starts,
+and only read after: `helpers` (~120 records looked up on every template
+call) gets a hash index; `routes` and `middleware`, walked in order on every
+request, are sorted in place by their order key, stably (`_reg_sort(start,
+end, size, keyoff)`, Support/Registry), so the walk is linear. Nothing
+depends on link order — records are ranked by their order key, ties by
+address, i.e. declaration order within one file (give the records of one
+kind in different files distinct orders). `_hooks_run` finds the next record
+after the previous one in (order, address) on each pass, so a hook may
+safely call `_hooks_run` itself, and it is thread-safe.
+
+**Hook kinds** (`registry.inc`):
+
+| Kind | Called by | `fn` | Registered |
+|---|---|---|---|
+| `HOOK_BOOT` | `_kernel_main`, after `.env` + `_mem_boot`, before any command | `fn(0)` | Support -100: `_helpers_boot`; Http -90: `_middleware_boot`; Routing -90: `_routes_boot`; the app's `SERVICE_PROVIDER`s at 1000 + order |
+| `HOOK_REQUEST_START` | the Kernel per request (after the arena and response reset), `view:render`, `tinker`, and before the 500 page after a fatal memory error | `fn(mode)`: `REQ_HTTP`, `REQ_CLI` (`view:render`), `REQ_RECOVER` | View 10: `_view_reset`; Session 20: `_session_start` (`REQ_CLI`: the fixture session; `REQ_RECOVER`: kept); Routing 30: `_router_reset` (not on `REQ_RECOVER`) |
+| `HOOK_REQUEST_READY` | the Kernel once the request parsed, before middleware; `view:render` | `fn(0)` | View 10: `_view_share_defaults` (`app_name`, `platform_*`); Session/Bridge/View 20: `_view_share_errors` (`$errors`); View 1000: `_view_share_mark` |
+| `HOOK_REQUEST_HANDLED` | the Kernel after dispatch, before the response is sent (not after a fatal error) | `fn(0)` | Session 10: `_session_finish` |
+| `HOOK_DISPATCH` (slot) | the Kernel after the global middleware | `(handled, method_mismatch) fn()` | Routing 0: `_router_handle` — match, `MW_WEB` middleware, controller; none registered → unrouted (static file, 404 / 405) |
+| `HOOK_REQUEST_END` | the Kernel after each request, `tinker` at exit | `fn(0)` | Database 10: `_db_request_end` |
+| `HOOK_THREAD_EXIT` | a worker about to exit (`thr_worker_entry`); `__mt`'s threads | `fn(ctx)` | Database 10: `_db_on_thread_exit`; Sqlite 20: `_sqlt_exit_hook` |
+| `HOOK_VIEW_RESET` | `_view_reset` (per request, `view:render`, tinker) | `fn(0)` | Translation/Bridge/View 0: `_lang_reset` |
+| `HOOK_ERROR_PAGE` (slot) | `_abort(status)` | `handled = fn(status, message_cstr)` | View 0: `_view_error_page` — renders `errors.<status>` with `$message` when the view exists; otherwise (or with no View) abort prints `<status> \| <text>` |
+
+**Commands** (`ingot <name>`; `_console_command` → `_command_find`, -1 = not
+a command — or a command's own "bad arguments" — then the Kernel prints the
+usage; no name at all = `serve`): Foundation `serve`; Routing `route:list`;
+View `view:render <view>`; Console (`Console/registry.s`) `tinker`,
+`migrate`, `migrate:fresh|rollback|status`, `db:seed`, `__selftest`; Sqlite
+(`Database/Sqlite/registry.s`) `db:sql`, `db:dump`, `__sqlfn`, `__btw`,
+`__mt`, `__prep`. A build without a module has none of its commands.
+
+**Drivers**: `db.sqlite` → `_drv_sqlite` (`Database/Drivers/sqlite.s`).
+
 ## Threads (phase T)
 
 Real threads sharing one address space (Linux: raw `clone`; Darwin:
-pthreads). Layouts in `framework/include/thread.inc`.
+pthreads). Layouts in `framework/include/core/thread.inc`.
 
 **Thread context.** Every thread — the main thread included, from its first
 instruction — owns a context block; `TCTX xN` loads its address and clobbers
@@ -898,7 +1086,7 @@ nothing else:
 | Darwin arm64 | `mov xN, sp` + `and xN, xN, #~(TSTACK_REGION-1)` | TPIDR_EL0 is libSystem's, so the context sits at the base of the thread's stack region (aligned to `TSTACK_REGION` = 8 MiB); `_main` switches the main thread onto such a region before anything else; workers are `pthread_create`d on one (`pthread_attr_setstack`) |
 
 **x86-64** (Linux only; `arch/x86_64/arch.inc` defines `ARCH_X86_64`, which
-selects the x86 branch of `thread.inc`). The fs base is the context block
+selects the x86 branch of `core/thread.inc`). The fs base is the context block
 itself — `_start` sets it with `arch_prctl(ARCH_SET_FS)`, workers get it
 through `clone(CLONE_SETTLS)` — and `TC_SELF` (offset 0) holds the block's
 own address, so:
@@ -932,7 +1120,7 @@ stack (the code installs no `sigaltstack`).
 | Field | Offset | Owner / meaning |
 |---|---|---|
 | `TC_SELF` | 0 | the context's own address |
-| `TC_SQL` | 8 | the SQL engine's per-thread state: 0 at thread start, allocated lazily by the engine, freed by `_tc_exit_hook` |
+| `TC_SQL` | 8 | the SQL engine's per-thread state: 0 at thread start, allocated lazily by the engine, freed at thread exit by `_sqlt_exit_hook` (`HOOK_THREAD_EXIT`, see "Registries") |
 | `TC_ID` | 16 | small thread id: main thread 0, workers 1, 2, … (reused after a worker exits) |
 | 24 … | | the thread runtime's own fields (arena, Blade/view/request state, …): nobody else touches them |
 
@@ -946,12 +1134,13 @@ clobbered, x19–x28 preserved):
 | `_sleep_us` | `(us)` | nanosleep |
 | `_thread_id` | `() → id` | `TC_ID` of the calling thread |
 | `_cpu_count` | `() → n` | online CPUs (Linux `sched_getaffinity`, Darwin `sysctl hw.ncpu`); 4 when unknown |
-| `_tc_exit_hook` | global quad (function pointer, 0 = none) | called on a worker thread just before it exits as `hook(ctx)`; the SQL engine sets it to free `TC_SQL` |
 | `_atomic_add` | `(quad*, delta) → new` | `ldaxr`/`stlxr` loop (no LSE needed) |
 | `_spin_pause` | `()` | `sched_yield`; preserves every general register and the flags (x30 aside) — the Chunks/Heap spinlocks call it after 64 spins so a preempted owner gets to run |
 
 **Per-thread state.** What used to be mutable BSS / `__data` of the request
-path now lives in the context at `TC_V` and above: `thread.inc` lists it with
+path now lives in the context at `TC_V` and above: each module lists its own
+in `include/<module>/tvars.inc` (merged per build into `build/<target>/tvars.inc`,
+which `core/thread.inc` includes; see MODULES.md "Extension points") with
 `TVAR _name, size[, align]`, which defines the offset `T_name` (the old symbol
 with a `T` prefix). Access it with `TLA xN, T_name` (address), `TLDG xN,
 T_name` (load a quad) and `TSTG xM, T_name, xTmp` (store) — each one `TCTX`
@@ -985,7 +1174,7 @@ The main thread supervises every 10 ms: it unmaps exited workers (Linux:
 `busy ≥ live`, `live < MAX` and the listening socket is readable, starts one
 more. A worker retires itself after `THREAD_IDLE_TIMEOUT` idle while `live >
 TARGET`, or after 10× that while `live > MIN` (a CAS on `_thr_live`, so the
-floor holds under races). A retiring worker calls `_tc_exit_hook`, returns
+floor holds under races). A retiring worker runs the `HOOK_THREAD_EXIT` hooks with its context (`_hooks_run`, "Registries"), returns
 its arena and response buffer to the pool, sets `TS_EXITING` and exits.
 `MAX_THREADS=1` serves on the main thread (as before phase T). SIGINT /
 SIGTERM (workers block both): `_thr_stop`, `shutdown(SHUT_RD)` on the
@@ -1569,6 +1758,8 @@ may visit a superset):
 
 ### `ingot db:sql <file|->`
 
+`_sql_cli_command` (Api; a `commands` registry entry in `Sqlite/registry.s`)
+reads the file, or stdin for `-`, and calls `_sql_cli` on `DB_DATABASE`.
 Runs each statement of the file (split like `tests/db/oracle/run.php`) on
 `DB_DATABASE` and prints the oracle's lines: a JSON array of row objects
 (column name → value; floats PHP-formatted, blobs as strings), or
@@ -1744,9 +1935,10 @@ thread, `SQT_SIZE` (576) bytes, found through the thread context:
 | `SQT_RV_*` (4) | `_rv_*` (Resolve) | | |
 
 - `block _sqlt_get()` returns it, allocating it zeroed on the thread's first
-  call (0 = the heap is exhausted: the entry point fails with `SQ_NOMEM`). It
-  also points `_tc_exit_hook` at `_sqlt_exit_hook(ctx)`, which frees the
-  block when a worker exits. Entry points call it first: `_sql_prepare`,
+  call (0 = the heap is exhausted: the entry point fails with `SQ_NOMEM`).
+  `_sqlt_exit_hook(ctx)` frees it when a worker exits: a `HOOK_THREAD_EXIT`
+  entry at order 20 (`Sqlite/registry.s`), after Database's
+  `_db_on_thread_exit` (order 10) has closed the thread's connection. Entry points call it first: `_sql_prepare`,
   `_sql_step`, `_sql_cli`, the `__sqlfn` hook, `__mt` workers. Engine code
   below them assumes the block exists.
 - Access: `SQLT xN` (the block), `LDQ xN, F`, `STQ xM, F, xT`, `LAQ xN, F`
@@ -1860,7 +2052,9 @@ CLI (`MT_VERBOSE=1` echoes unexpected errors, `=2` also SQLITE_BUSY).
 `Database/Connection.<arch>.s` is Laravel's `Connection` + `ManagesTransactions` +
 the `DB` facade / `DatabaseManager::connection()`; a PDO driver is a table of
 operations (`DRIVER`, `include/db.inc`); the sqlite one is `Database/Drivers/sqlite.s`
-(data) over the SQL engine's driver API plus `Database/Drivers/Sqlite.<arch>.s`
+(data, registered as `db.sqlite` in the `drivers` registry: the connection gets it
+with `_driver_find`, and fails with "Database driver [sqlite] is not linked" when
+no such entry exists) over the SQL engine's driver API plus `Database/Drivers/Sqlite.<arch>.s`
 (`_dsq_prepare`: blank text → no statement; `_dsq_bind`: SQLITE_RANGE sets the
 connection's error; `_dsq_column`: BLOB → string; `_dsq_error`: PDO's
 `SQLSTATE[…]: …: <code> <message>`; `_dsq_openerr`; `_dsq_intxn` / `_dsq_commit` /
@@ -1871,8 +2065,9 @@ connection's error; `_dsq_column`: BLOB → string; `_dsq_error`: PDO's
 | `_db_facade` | `(name_ptr, name_len, argv, argc) → (t,a,b)` | the name after `DB::`; `connection($name = null)` returns the connection object, anything else is a method of the default connection |
 | `_db_method` | `(recv_slot, name_ptr, name_len, argv, argc) → (t,a,b)` | `OBJ_DBCONN` methods; unknown → BadMethodCallException "Method Illuminate\Database\SQLiteConnection::x does not exist." |
 | `_db_conn` | `(name_ptr, name_len) → CONN* \| 0` | len 0 = `DB_CONNECTION` (default `sqlite`); other names throw InvalidArgumentException |
-| `_db_request_end` | `()` | rolls back an open transaction (PDO's destructor), level 0, no query log, connector PRAGMAs again next time |
-| `_db_thread_exit` | `(CONN*)` | from `_sqlt_exit_hook` |
+| `_db_request_end` | `()` | `HOOK_REQUEST_END` (`Database/registry.s`; the Kernel and tinker run the hooks): rolls back an open transaction (PDO's destructor), level 0, no query log, connector PRAGMAs again next time |
+| `_db_thread_exit` | `(CONN*)` | close + free; from `_db_on_thread_exit` |
+| `_db_on_thread_exit` | `(ctx)` | `HOOK_THREAD_EXIT`, order 10 (`Database/registry.s`): `_db_thread_exit(ctx→TC_SQL→SQT_CONN)`, clears the slot; the engine frees the block after it (order 20) |
 | `_db_cat` | `(p1, l1, p2, l2) → (p, l)` | arena concatenation, NUL-terminated |
 | `_sql_exec` | `(db, sql, len) → err` | Api: PDO::exec / sqlite3_exec — every statement, rows dropped, first error stops |
 | `_sql_print_stmt` | `(db, stmt, flags) → ()` | Api: one statement's db:sql output line (`__prep`, `db:sql`) |
@@ -1934,8 +2129,8 @@ across reads (it used to be dropped and reloaded at every statement).
 ## Collection (D6) — `Support/Collection.<arch>.s`
 
 `Illuminate\Support\Collection` is its own module (a later phase may move it into
-a Collections package unchanged): one source file per arch plus its rows in
-`View/functions.s`, and hooks in Value / Helpers / Expression that only call the
+a Collections package unchanged): one source file per arch plus its helpers in
+`Support/registry.s`, and hooks in Value / Dispatch / Expression that only call the
 entry points below.
 
 A collection is a `V_ARRAY` whose ARR has `ARRF_COLL` (2; `ARRF_OBJMASK` = 3 means
@@ -1952,11 +2147,11 @@ Entry points (the whole API; method handlers are internal):
 
 | Function | Signature | Called from |
 |---|---|---|
-| `_coll_method` | `(recv_slot, name_ptr, name_len, argv, argc) → (t,a,b)` | `_call_method` (Helpers) for a `V_ARRAY` with `ARRF_COLL`; unknown name: BadMethodCallException "Method Illuminate\Support\Collection::x does not exist." |
+| `_coll_method` | `(recv_slot, name_ptr, name_len, argv, argc) → (t,a,b)` | `_call_method` (Support/Dispatch) for a `V_ARRAY` with `ARRF_COLL`; unknown name: BadMethodCallException "Method Illuminate\Support\Collection::x does not exist." |
 | `_coll_construct` | `(argv, argc) → (t,a,b)` | `new Collection($items)` (Expression `Lx_new`) |
 | `_coll_to_str` | `(t,a,b) → (ptr, len)` | `_val_to_str` (`__toString` = `toJson()`) |
 | `_coll_prop` | `(t,a,b, name_ptr, name_len) → (t,a,b)` | `_val_prop`: throws Exception "Property [x] does not exist on this collection instance." (no higher-order proxies) |
-| `_coll_fn_collect` `_coll_fn_make` `_coll_fn_wrap` `_coll_fn_empty` `_coll_fn_times` `_coll_fn_range` | Blade function handlers `(argv, argc)` | `collect()`, `Collection::make / wrap / empty / times / range` (functions.s) |
+| `_coll_fn_collect` `_coll_fn_make` `_coll_fn_wrap` `_coll_fn_empty` `_coll_fn_times` `_coll_fn_range` | Blade function handlers `(argv, argc)` | `collect()`, `Collection::make / wrap / empty / times / range` (helpers registered in Support/registry.s) |
 
 Methods (names case-insensitive, Laravel 13 semantics incl. key preservation):
 all toArray toJson jsonSerialize collect count isEmpty isNotEmpty keys values first

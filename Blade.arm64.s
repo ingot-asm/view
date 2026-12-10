@@ -3,7 +3,7 @@
 //
 //  Templates live in resources/views/*.blade.html. Expressions inside {{ }},
 //  @if(...), @foreach(...) and @php are PHP, evaluated by
-//  framework/View/Expression.arm64.s; this file is the renderer and the
+//  framework/Lang/Expression.arm64.s; this file is the renderer and the
 //  view-variable scope stack. Contract: framework/View/ENGINE.md
 //
 //    {{ expr }}  {!! expr !!}  {{-- comment --}}  @@ (literal @)  @{{ (literal {{)
@@ -18,7 +18,7 @@
 //    @php ... @endphp   @php(expr)   @verbatim ... @endverbatim
 //    <x-component> tags, <x-slot>, @props, @aware    (Components.arm64.s)
 //
-//  Directives are looked up in the table in framework/View/directives.s.
+//  Directives are looked up in the directives registry (View/registry.s, the bridges).
 //  Control flow runs like the PHP Blade compiles to: conditionals jump
 //  forward over untaken branches, loops and @switch live on a control stack
 //  (_ctl_stack) and their closing directive jumps back to the body.
@@ -72,7 +72,7 @@ SECTION_DATA
 .endm
 
 // ---------------------------------------------------------------------------
-//  View data — the scope stack, and view('x')->with('key', $value)
+//  View data — view('x')->with('key', $value) (the scope stack: Lang/Scope)
 // ---------------------------------------------------------------------------
 FN _view_reset
     TSTG xzr, T_comp_top, x9
@@ -95,230 +95,9 @@ FN _view_reset
     TSTG xzr, T_ctl_base, x9
     TSTG xzr, T_view_file_count, x9
     TSTG xzr, T_once_count, x9
-    b _lang_reset                   // the translator's per-request cache
-
-// slot _var_find(name_ptr, name_len) — newest binding of the name, or 0.
-// Below an isolated frame (@each, components) only shared variables show.
-FN _var_find
-    ENTER
-    mov x19, x0
-    mov x20, x1
-    TLDG x21, T_view_var_count
-    TLA x22, T_view_vars
-    TLDG x24, T_view_iso_base
-    TLDG x25, T_view_shared_count
-1:  cbz x21, 8f
-    cmp x21, x24
-    b.ne 2f
-    cbz x24, 2f
-    cmp x25, x24                    // jump down to the shared variables
-    csel x21, x25, x24, lo
-    mov x24, #0
-    cbz x21, 8f
-2:  sub x21, x21, #1
-    mov x9, #VAR_SIZE
-    madd x23, x21, x9, x22
-    ldr x9, [x23, #VAR_NLEN]
-    cmp x9, x20
-    b.ne 1b
-    ldr x0, [x23, #VAR_NAME]
-    mov x1, x19
-    mov x2, x20
-    bl _mem_eq
-    cbz x0, 1b
-    add x0, x23, #VAR_SLOT
-    ldr x9, [x0]                    // D6: bound by reference → its cell
-    cmp x9, #V_REF
-    b.ne 9f
-    ldr x0, [x0, #SLOT_A]
-9:  LEAVE
-8:  mov x0, #0
-    LEAVE
-
-// slot _var_slot(name_ptr, name_len) — the binding in the current frame,
-// created if absent. A new binding starts as a copy of the same name from an
-// outer frame (PHP passes an include its parent's variables by value), else null.
-FN _var_slot
-    ENTER
-    mov x19, x0
-    mov x20, x1
-    TLDG x21, T_view_var_count
-    TLDG x24, T_view_frame_base
-    TLA x22, T_view_vars
-1:  cmp x21, x24
-    b.ls 5f
-    sub x21, x21, #1
-    mov x9, #VAR_SIZE
-    madd x23, x21, x9, x22
-    ldr x9, [x23, #VAR_NLEN]
-    cmp x9, x20
-    b.ne 1b
-    ldr x0, [x23, #VAR_NAME]
-    mov x1, x19
-    mov x2, x20
-    bl _mem_eq
-    cbz x0, 1b
-    add x0, x23, #VAR_SLOT
-    ldr x9, [x0]                    // D6: bound by reference → its cell
-    cmp x9, #V_REF
-    b.ne 4f
-    ldr x0, [x0, #SLOT_A]
-4:  LEAVE
-5:  mov x0, x19                     // outer binding to copy from?
-    mov x1, x20
-    bl _var_find
-    mov x25, x0
-    TLDG x21, T_view_var_count
-    cmp x21, #MAX_VARS
-    b.hs 9f
-    mov x9, #VAR_SIZE
-    madd x23, x21, x9, x22
-    stp x19, x20, [x23, #VAR_NAME]
-    stp xzr, xzr, [x23, #VAR_SLOT]
-    str xzr, [x23, #VAR_SLOT + 16]
-    cbz x25, 6f
-    ldp x9, x10, [x25]
-    ldr x11, [x25, #16]
-    stp x9, x10, [x23, #VAR_SLOT]
-    str x11, [x23, #VAR_SLOT + 16]
-    cmp x9, #V_ARRAY                // a copy: neither holder owns it now
-    b.ne 6f
-    str xzr, [x10, #ARR_OWNER]
-6:  add x21, x21, #1
-    TSTG x21, T_view_var_count, x9
-    add x0, x23, #VAR_SLOT
-    LEAVE
-9:  TLA x0, T_var_overflow
-    stp xzr, xzr, [x0]
-    str xzr, [x0, #16]
-    LEAVE
-
-// VAR* var_raw(name_ptr, name_len) — the current frame's own binding entry
-// (not dereferenced), or 0
-var_raw:
-    ENTER
-    mov x19, x0
-    mov x20, x1
-    TLDG x21, T_view_var_count
-    TLDG x24, T_view_frame_base
-    TLA x22, T_view_vars
-1:  cmp x21, x24
-    b.ls 8f
-    sub x21, x21, #1
-    mov x9, #VAR_SIZE
-    madd x23, x21, x9, x22
-    ldr x9, [x23, #VAR_NLEN]
-    cmp x9, x20
-    b.ne 1b
-    ldr x0, [x23, #VAR_NAME]
-    mov x1, x19
-    mov x2, x20
-    bl _mem_eq
-    cbz x0, 1b
-    mov x0, x23
-    LEAVE
-8:  mov x0, #0
-    LEAVE
-
-// VAR* var_raw_make(name_ptr, name_len) — var_raw, the binding created by
-// _var_slot first when absent; 0 when the scope stack is full
-var_raw_make:
-    ENTER
-    mov x19, x0
-    mov x20, x1
-    bl var_raw
-    cbnz x0, 9f
-    mov x0, x19
-    mov x1, x20
-    bl _var_slot
-    mov x0, x19
-    mov x1, x20
-    bl var_raw
-9:  LEAVE
-
-// cell _var_make_ref(name_ptr, name_len) — D6, `use (&$x)`: the current
-// frame's binding of the name becomes a reference (created as null when
-// absent); returns its cell, which the closure binds to the same name
-FN _var_make_ref
-    ENTER
-    bl var_raw_make
-    cbz x0, 8f
-    add x19, x0, #VAR_SLOT
-    ldr x9, [x19]
-    cmp x9, #V_REF
-    b.ne 1f
-    ldr x0, [x19, #SLOT_A]
-    LEAVE
-1:  mov x0, #SLOT_SIZE
-    bl _arena_alloc
-    cbz x0, 8f
-    ldp x9, x10, [x19]
-    ldr x11, [x19, #16]
-    stp x9, x10, [x0]
-    str x11, [x0, #16]
-    cmp x9, #V_ARRAY                // the cell now owns what the binding owned
-    b.ne 2f
-    ldr x12, [x10, #ARR_OWNER]
-    cmp x12, x19
-    b.ne 2f
-    str x0, [x10, #ARR_OWNER]
-2:  mov x9, #V_REF
-    stp x9, x0, [x19]
-    str xzr, [x19, #16]
-    LEAVE
-8:  TLA x0, T_var_overflow          // no room: a throwaway cell
-    LEAVE
-
-// void _var_bind_ref(name_ptr, name_len, cell) — D6: bind the name in the
-// current frame to a reference cell
-FN _var_bind_ref
-    ENTER
-    mov x21, x2
-    bl var_raw_make
-    cbz x0, 9f
-    mov x9, #V_REF
-    stp x9, x21, [x0, #VAR_SLOT]
-    str xzr, [x0, #VAR_SLOT + 16]
-9:  LEAVE
-
-// saved _view_frame_push() — open a frame (include, component)
-FN _view_frame_push
-    TLDG x0, T_view_frame_base
-    TLDG x9, T_view_var_count
-    TSTG x9, T_view_frame_base, x10
-    ret
-
-// void _view_frame_pop(saved) — drop the frame's variables
-FN _view_frame_pop
-    TLDG x9, T_view_frame_base
-    TSTG x9, T_view_var_count, x10
-    TSTG x0, T_view_frame_base, x10
-    ret
-
-// (saved, saved_iso) _view_frame_push_isolated() — a frame that sees only
-// the shared variables of the frames below (@each items, components)
-FN _view_frame_push_isolated
-    TLDG x0, T_view_frame_base
-    TLDG x1, T_view_iso_base
-    TLDG x9, T_view_var_count
-    TSTG x9, T_view_frame_base, x10
-    TSTG x9, T_view_iso_base, x10
-    ret
-
-// void _view_frame_pop_isolated(saved, saved_iso)
-FN _view_frame_pop_isolated
-    TLDG x9, T_view_frame_base
-    TSTG x9, T_view_var_count, x10
-    TSTG x0, T_view_frame_base, x10
-    TSTG x1, T_view_iso_base, x10
-    ret
-
-// void _view_share_mark() — the variables bound so far are View::share()d:
-// isolated frames still see them. Call after binding the shared data.
-FN _view_share_mark
-    TLDG x9, T_view_var_count
-    TSTG x9, T_view_shared_count, x10
-    ret
+    mov x0, #HOOK_VIEW_RESET        // e.g. the translator's per-request cache
+    mov x1, #0
+    b _hooks_run
 
 // void _view_with_value(name_cstr, t, a, b) — bind in the current frame
 FN _view_with_value
@@ -1339,9 +1118,10 @@ FN _dir_parse
     bl _view_file_of
     cmp x1, x19
     b.ne 8f
-3:  LA x23, _blade_directives
-4:  ldr x0, [x23, #DIR_NAME]
-    cbz x0, 8f
+3:  REG_BOUNDS x23, x24, directives  // the directives registry (registry.inc)
+4:  cmp x23, x24
+    b.hs 8f
+    ldr x0, [x23, #DIR_NAME]
     mov x1, x21
     mov x2, x22
     bl _cstr_eq_ci
@@ -1913,10 +1693,11 @@ FN _if_tail
     b.eq 7f
     ldr x11, [x9, #DT_ENTRY]
     ldr x12, [x11, #DIR_HANDLER]
-    LA x13, _bd_else_auth           // @elseauth / @elseguest (Auth/Guard)
-    cmp x12, x13
-    b.ne 2f
-    bl _else_auth_cond
+    ldr x13, [x11, #DIR_FLAGS]      // a registered else-condition (@elseauth:
+    tst x13, #DF_ELSE_COND          // Auth/Bridge/View), DIRECTIVE_ELSE
+    b.eq 2f
+    ldr x14, [x11, #DIR_RAWEND]
+    blr x14
     cbz x0, 1b
     b 7f
 2:  LA x13, _bd_else
@@ -3560,3 +3341,35 @@ FN _response_ltrim_from
 5:  sub x1, x1, x6
     TSTG x1, T_res_len, x9
 9:  ret
+
+// ---------------------------------------------------------------------------
+// bool _view_error_page(status, message_cstr) — the HOOK_ERROR_PAGE slot
+// (View/registry.s) abort() asks for its page: renders errors.<status> with
+// $message when that view exists (1), else 0 and abort() prints the plain
+// "<status> | <text>" line. Moved out of Http/Response in phase R.
+//   x19 status  x20 message  x21 end of the name; [sp, 64) the view name
+// ---------------------------------------------------------------------------
+FN _view_error_page
+    ENTER
+    sub sp, sp, #64
+    mov x19, x0
+    mov x20, x1
+    mov x0, sp
+    LSTR x1, "errors."
+    bl _buf_cstr
+    mov x1, x19
+    bl _buf_uint
+    strb wzr, [x0]
+    mov x21, x0
+    mov x0, sp
+    sub x1, x21, x0
+    bl _view_exists
+    cbz x0, 9f
+    LSTR x0, "message"
+    mov x1, x20
+    bl _view_with_cstr
+    mov x0, sp
+    bl _view
+    mov x0, #1
+9:  add sp, sp, #64
+    LEAVE

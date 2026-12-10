@@ -13,6 +13,4 @@
 // ============================================================================
 .include "ingot.inc"
 
-BLADE_COMPONENTS_BEGIN
 BLADE_COMPONENT "greeting", _Component_Greeting, "name"
-BLADE_COMPONENTS_END

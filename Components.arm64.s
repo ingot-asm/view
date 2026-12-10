@@ -1961,14 +1961,15 @@ FN _cm_registry
     ENTER
     mov x19, x0
     mov x20, x1
-    LA x21, _blade_components
-1:  ldr x2, [x21]
-    cbz x2, 8f
+    REG_BOUNDS x21, x22, components     // the components registry (BLADE_COMPONENT)
+1:  cmp x21, x22
+    b.hs 8f
+    ldr x2, [x21]
     mov x0, x19
     mov x1, x20
     bl _slice_eq_cstr
     cbnz x0, 9f
-    add x21, x21, #24
+    add x21, x21, #REG_ENTRY
     b 1b
 8:  mov x21, #0
 9:  mov x0, x21
@@ -2046,36 +2047,6 @@ FN _cm_anon_view
     bl _cm_concat
     bl _view_load
 9:  LEAVE
-
-// void _cm_report(msg_cstr, name_ptr, name_len) — "Blade: <msg> [name]." on stderr
-FN _cm_report
-    ENTER
-    mov x19, x0
-    mov x20, x1
-    mov x21, x2
-    mov x0, #2
-    LSTR x1, "Blade: "
-    mov x2, #7
-    bl _write_all
-    mov x0, x19
-    bl _str_len
-    mov x2, x0
-    mov x1, x19
-    mov x0, #2
-    bl _write_all
-    mov x0, #2
-    LSTR x1, " ["
-    mov x2, #2
-    bl _write_all
-    mov x0, #2
-    mov x1, x20
-    mov x2, x21
-    bl _write_all
-    mov x0, #2
-    LSTR x1, "].\n"
-    mov x2, #3
-    bl _write_all
-    LEAVE
 
 // (data, bag) _cm_build(list, count, params_cstr|0, all_bound) — evaluate
 // a tag's attributes in the current scope. Anonymous components (params 0)

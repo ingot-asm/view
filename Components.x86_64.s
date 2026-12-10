@@ -2128,16 +2128,16 @@ FN _cm_registry
     ENTER
     mov rbx, rdi
     mov r12, rsi
-    LA r13, _blade_components
-1:  mov rdx, [r13]
-    test rdx, rdx
-    jz 8f
+    REG_BOUNDS r13, r14, components         # the components registry (BLADE_COMPONENT)
+1:  cmp r13, r14
+    jae 8f
+    mov rdx, [r13]
     mov rdi, rbx
     mov rsi, r12
     call _slice_eq_cstr
     test rax, rax
     jnz 9f
-    add r13, 24
+    add r13, REG_ENTRY
     jmp 1b
 8:  xor r13d, r13d
 9:  mov rax, r13
@@ -2230,36 +2230,6 @@ FN _cm_anon_view
     mov rsi, rdx
     call _view_load
 9:  LEAVE
-
-# void _cm_report(msg_cstr, name_ptr, name_len) — "Blade: <msg> [name]." on stderr
-FN _cm_report
-    ENTER
-    mov rbx, rdi
-    mov r12, rsi
-    mov r13, rdx
-    mov edi, 2
-    LSTR rsi, "Blade: "
-    mov edx, 7
-    call _write_all
-    mov rdi, rbx
-    call _str_len
-    mov rdx, rax
-    mov rsi, rbx
-    mov edi, 2
-    call _write_all
-    mov edi, 2
-    LSTR rsi, " ["
-    mov edx, 2
-    call _write_all
-    mov edi, 2
-    mov rsi, r12
-    mov rdx, r13
-    call _write_all
-    mov edi, 2
-    LSTR rsi, "].\n"
-    mov edx, 3
-    call _write_all
-    LEAVE
 
 # (data, bag) _cm_build(list, count, params_cstr|0, all_bound) — evaluate
 # a tag's attributes in the current scope. Anonymous components (params 0)
