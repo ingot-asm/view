@@ -4,54 +4,54 @@
 # ============================================================================
 .include "ingot.inc"
 
-.globl _lp_index, _lp_iteration, _lp_remaining, _lp_count, _lp_depth
-.globl _lp_first, _lp_last, _lp_even, _lp_odd, _lp_parent
+.globl _view_lp_index, _view_lp_iteration, _view_lp_remaining, _view_lp_count, _view_lp_depth
+.globl _view_lp_first, _view_lp_last, _view_lp_even, _view_lp_odd, _view_lp_parent
 SECTION_TEXT
 .p2align 2
-_lp_index:
+_view_lp_index:
     mov rdx, qword ptr [rdi + LOOP_INDEX]
     jmp 9f
-_lp_iteration:
+_view_lp_iteration:
     mov rdx, qword ptr [rdi + LOOP_INDEX]
     inc rdx
     jmp 9f
-_lp_remaining:
+_view_lp_remaining:
     mov rax, qword ptr [rdi + LOOP_COUNT]
     test rax, rax
     js 8f
     sub rax, qword ptr [rdi + LOOP_INDEX]
     lea rdx, [rax - 1]
     jmp 9f
-_lp_count:
+_view_lp_count:
     mov rdx, qword ptr [rdi + LOOP_COUNT]
     test rdx, rdx
     js 8f
     jmp 9f
-_lp_depth:
+_view_lp_depth:
     mov rdx, qword ptr [rdi + LOOP_DEPTH]
     jmp 9f
-_lp_first:
+_view_lp_first:
     xor edx, edx
     cmp qword ptr [rdi + LOOP_INDEX], 0
     sete dl
     jmp 7f
-_lp_last:
+_view_lp_last:
     mov rax, qword ptr [rdi + LOOP_INDEX]
     inc rax
     xor edx, edx
     cmp qword ptr [rdi + LOOP_COUNT], rax
     sete dl
     jmp 7f
-_lp_even:                           # iteration (index + 1) is even
+_view_lp_even:                           # iteration (index + 1) is even
     mov rdx, qword ptr [rdi + LOOP_INDEX]
     and edx, 1
     jmp 7f
-_lp_odd:
+_view_lp_odd:
     mov rdx, qword ptr [rdi + LOOP_INDEX]
     and edx, 1
     xor edx, 1
     jmp 7f
-_lp_parent:
+_view_lp_parent:
     mov rcx, qword ptr [rdi + LOOP_PARENT]
     test rcx, rcx
     jz 8f

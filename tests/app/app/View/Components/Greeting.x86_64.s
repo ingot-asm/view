@@ -25,13 +25,13 @@ FN _Component_Greeting
     mov esi, V_STR
     LSTR rdx, "name"
     mov ecx, 4
-    call _arr_find
+    call _core_arr_find
     test rax, rax
     jz 1f
     mov rdi, [rax + SLOT_T]
     mov rsi, [rax + SLOT_A]
     mov rdx, [rax + SLOT_B]
-    call _val_to_str
+    call _core_val_to_str
     mov r12, rax
     mov r13, rdx
 1:  LSTR rdi, "name"
@@ -42,12 +42,12 @@ FN _Component_Greeting
     mov esi, 7
     mov rdx, r12
     mov rcx, r13
-    call _cm_concat
+    call _view_cm_concat
     mov rdi, rax
     mov rsi, rdx
     LSTR rdx, "!"
     mov ecx, 1
-    call _cm_concat
+    call _view_cm_concat
     mov rsi, rax
     LSTR rdi, "greeting"
     call _view_with

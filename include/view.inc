@@ -25,7 +25,7 @@
 .equ DF_IF_NOARGS, 0x200  /* the kind needs no (args); with them it's the alternative */
 .equ DF_IF_COMMA,  0x400  /* the kind needs one argument; with a top-level comma it is the alternative */
 .equ DF_ELSE_COND, 0x800  /* a DK_MID whose DIR_RAWEND is  bool cond()  (DIRECTIVE_ELSE): inside an
-                             @if-like block (_if_tail) its branch runs when cond() holds (@elseauth) */
+                             @if-like block (_view_if_tail) its branch runs when cond() holds (@elseauth) */
 
 //  the directive just parsed (_dir_tok in Blade.<arch>.s), for handlers in
 //  other files (Components.<arch>.s)
@@ -44,16 +44,16 @@
 //  DIRECTIVE_ELSE (registry.inc). Contract: View/ENGINE.md, "The directive API".
 //
 //    cursor fn(at_ptr, end)            a handler; the directive is in T_dir_tok (DT_*)
-//    ARR*   _dir_args()                the (...) evaluated as an argument list, or 0
-//    (t,a,b) _arg(ARR*, i)             argument i, null when missing
-//    (ptr,len) _arg_str(ARR*, i)       argument i as a string
-//    ARR*   _arg_arr(ARR*, i)          argument i if it is an array, else 0
-//    cursor _tok_next(end)             continue after a statement (eats one newline)
-//    cursor _if_tail(cond, end)        continue an @if-like opener: the body, or
+//    ARR*   _view_dir_args()                the (...) evaluated as an argument list, or 0
+//    (t,a,b) _view_arg(ARR*, i)             argument i, null when missing
+//    (ptr,len) _view_arg_str(ARR*, i)       argument i as a string
+//    ARR*   _view_arg_arr(ARR*, i)          argument i if it is an array, else 0
+//    cursor _view_tok_next(end)             continue after a statement (eats one newline)
+//    cursor _view_if_tail(cond, end)        continue an @if-like opener: the body, or
 //                                      the branch @else / @elseif / DF_ELSE_COND picks
-//    _bd_else, _bd_end                 handlers to reuse for else-like MIDs / CLOSEs
-//    void   _cap_begin(name_ptr, name_len)   capture the block's output
-//    (name_ptr|0, name_len, ptr, len) _cap_end()   … and take it back
-//    void   _echo_value_e(t,a,b)       echo, escaped unless Htmlable (raw: Http's _echo)
-//  plus Lang's _var_find / _var_slot for the variables a directive compiles to,
-//  and Support's _cm_report for "Blade: …" diagnostics.
+//    _view_bd_else, _view_bd_end                 handlers to reuse for else-like MIDs / CLOSEs
+//    void   _view_cap_begin(name_ptr, name_len)   capture the block's output
+//    (name_ptr|0, name_len, ptr, len) _view_cap_end()   … and take it back
+//    void   _view_echo_value_e(t,a,b)       echo, escaped unless Htmlable (raw: Http's _http_echo)
+//  plus Lang's _lang_var_find / _lang_var_slot for the variables a directive compiles to,
+//  and Support's _core_cm_report for "Blade: …" diagnostics.

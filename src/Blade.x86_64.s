@@ -24,10 +24,11 @@
 #  (_ctl_stack) and their closing directive jumps back to the body.
 # ============================================================================
 .include "ingot.inc"
+.include "view.inc"
 
 .equ MAX_CAP, 64                    # open @section/@push captures
 
-# the directive just parsed by _dir_parse: _dir_tok, DT_* in view.inc
+# the directive just parsed by _view_dir_parse: _dir_tok, DT_* in view.inc
 
 # control stack entry (a running loop or @switch)
 .equ CT_KIND,  0                    # CT_FOREACH / CT_FOR / CT_WHILE / CT_SWITCH
@@ -68,25 +69,25 @@ SECTION_DATA
     mov rsi, r12
     sub rsi, rbx
     LSTR rdx, "\lit"
-    call _slice_starts_cstr
+    call _core_slice_starts_cstr
     test rax, rax
     jnz \target
 .endm
 
-# _val_truthy of the value in (rax, rdx, rcx)
+# _core_val_truthy of the value in (rax, rdx, rcx)
 .macro TRUTHY
     mov rdi, rax
     mov rsi, rdx
     mov rdx, rcx
-    call _val_truthy
+    call _core_val_truthy
 .endm
 
-# _val_to_str of the value in (rax, rdx, rcx) => (rax, rdx)
+# _core_val_to_str of the value in (rax, rdx, rcx) => (rax, rdx)
 .macro TOSTR
     mov rdi, rax
     mov rsi, rdx
     mov rdx, rcx
-    call _val_to_str
+    call _core_val_to_str
 .endm
 
 # ---------------------------------------------------------------------------
@@ -116,7 +117,7 @@ FN _view_reset
     TSTG rax, T_once_count
     mov edi, HOOK_VIEW_RESET        # e.g. the translator's per-request cache
     xor esi, esi
-    jmp _hooks_run
+    jmp _core_hooks_run
 
 # void _view_with_value(name_cstr, t, a, b) — bind in the current frame
 FN _view_with_value
@@ -125,10 +126,10 @@ FN _view_with_value
     mov r12, rsi
     mov r13, rdx
     mov r14, rcx
-    call _str_len
+    call _core_str_len
     mov rsi, rax
     mov rdi, rbx
-    call _var_slot
+    call _lang_var_slot
     mov [rax], r12
     mov [rax + 8], r13
     mov [rax + 16], r14
@@ -201,7 +202,7 @@ FN _view_path
     test rax, rax
     jnz 1f
     LSTR rdi, "VIEW_PATH"
-    call _env
+    call _dotenv_env
     test rax, rax
     jnz 0f
     LSTR rax, "resources/views"
@@ -217,7 +218,7 @@ FN _view_path
     ja 9f
     mov rdi, r13
     TLDG rsi, T_view_root
-    call _mem_copy
+    call _core_mem_copy
     cmp rax, r13
     je 2f
     cmp byte ptr [rax - 1], 47
@@ -237,7 +238,7 @@ FN _view_path
     jmp 2b
 5:  mov rdi, rax
     LSTR rsi, ".blade.html"
-    call _buf_cstr
+    call _core_buf_cstr
     mov byte ptr [rax], 0
 9:  mov rax, r13
     LEAVE
@@ -246,7 +247,7 @@ FN _view_exists
     sub rsp, 8
     call _view_path
     mov rdi, rax
-    call _file_exists
+    call _core_file_exists
     add rsp, 8
     ret
 
@@ -280,7 +281,7 @@ FN _view_load
     inc rcx
     jmp 3b
 5:  mov rdi, r13
-    call _file_read
+    call _core_file_read
     test rax, rax
     jz 9f
     cmp r12, MAX_FILES
@@ -320,9 +321,9 @@ FN _view_file_of
 #  Output capture — ob_start() / ob_get_clean() over the response body, for
 #  @section and @push blocks (_cap_stack: name ptr, name len, start offset)
 # ---------------------------------------------------------------------------
-# (ptr, len) _capture_from(start) — cut what was written since offset start
+# (ptr, len) _view_capture_from(start) — cut what was written since offset start
 # into an arena string
-FN _capture_from
+FN _view_capture_from
     ENTER
     mov rbx, rdi
     TLDG r12, T_res_len
@@ -332,15 +333,15 @@ FN _capture_from
     add rdi, rbx
     mov rsi, r12
     sub rsi, rbx
-    call _arena_dup
+    call _core_arena_dup
     TSTG rbx, T_res_len
     LEAVE
 8:  xor eax, eax
     xor edx, edx
     LEAVE
 
-# void _cap_begin(name_ptr, name_len) — start capturing a block
-FN _cap_begin
+# void _view_cap_begin(name_ptr, name_len) — start capturing a block
+FN _view_cap_begin
     TLDG rax, T_cap_top
     cmp rax, MAX_CAP
     jae 9f
@@ -355,9 +356,9 @@ FN _cap_begin
     TSTG rax, T_cap_top
 9:  ret
 
-# (name_ptr, name_len, content_ptr, content_len) _cap_end() — finish the
+# (name_ptr, name_len, content_ptr, content_len) _view_cap_end() — finish the
 # innermost capture; name_ptr = 0 when none is open. Returns rax, rdx, rcx, r8.
-FN _cap_end
+FN _view_cap_end
     ENTER
     TLDG rax, T_cap_top
     test rax, rax
@@ -370,7 +371,7 @@ FN _cap_end
     mov rbx, [rcx]
     mov r12, [rcx + 8]
     mov rdi, [rcx + 16]
-    call _capture_from
+    call _view_capture_from
     mov rcx, rax
     mov r8, rdx
     mov rax, rbx
@@ -382,9 +383,9 @@ FN _cap_end
     xor r8d, r8d
     LEAVE
 
-# (ptr, len) _str_replace_all(hay, hay_len, needle, needle_len, rep, rep_len)
+# (ptr, len) _view_str_replace_all(hay, hay_len, needle, needle_len, rep, rep_len)
 # — str_replace() into the arena; the input itself when nothing matches
-FN _str_replace_all
+FN _view_str_replace_all
     ENTER 48
     mov rbx, rdi
     mov r12, rsi
@@ -401,7 +402,7 @@ FN _str_replace_all
     sub rsi, r15
     mov rdx, r13
     mov rcx, r14
-    call _mem_find
+    call _core_mem_find
     test rax, rax
     js 2f
     inc qword ptr [rsp + 16]
@@ -417,7 +418,7 @@ FN _str_replace_all
     add rax, r12                        # result length
     mov [rsp + 24], rax
     lea rdi, [rax + 1]
-    call _arena_alloc
+    call _core_arena_alloc
     test rax, rax
     jz 9f
     mov [rsp + 32], rax
@@ -428,7 +429,7 @@ FN _str_replace_all
     sub rsi, r15
     mov rdx, r13
     mov rcx, r14
-    call _mem_find
+    call _core_mem_find
     test rax, rax
     js 4f
     mov rdx, rax
@@ -436,18 +437,18 @@ FN _str_replace_all
     add r15, rax
     add r15, r14
     mov rdi, [rsp + 16]
-    call _mem_copy
+    call _core_mem_copy
     mov rdi, rax
     mov rsi, [rsp]
     mov rdx, [rsp + 8]
-    call _mem_copy
+    call _core_mem_copy
     mov [rsp + 16], rax
     jmp 3b
 4:  mov rdi, [rsp + 16]
     lea rsi, [rbx + r15]
     mov rdx, r12
     sub rdx, r15
-    call _mem_copy
+    call _core_mem_copy
     mov rax, [rsp + 32]
     mov rdx, [rsp + 24]
     LEAVE
@@ -460,8 +461,8 @@ FN _str_replace_all
 #  renders first, so its sections exist when the layout's @section/@show
 #  runs; @parent leaves a placeholder that the parent's content replaces.
 # ---------------------------------------------------------------------------
-# slot* _section_slot(name_ptr, name_len, create) — 0 when absent
-FN _section_slot
+# slot* _view_section_slot(name_ptr, name_len, create) — 0 when absent
+FN _view_section_slot
     ENTER
     mov rbx, rdi
     mov r12, rsi
@@ -472,7 +473,7 @@ FN _section_slot
     test r13, r13
     jz 8f
     mov edi, 8
-    call _arr_new
+    call _core_arr_new
     test rax, rax
     jz 8f
     mov r14, rax
@@ -483,31 +484,31 @@ FN _section_slot
     mov rcx, r12
     test r13, r13
     jz 2f
-    call _arr_slot
+    call _core_arr_slot
     LEAVE
-2:  call _arr_find
+2:  call _core_arr_find
     LEAVE
 8:  xor eax, eax
     LEAVE
 
-# (ptr, len) _parent_placeholder(name_ptr, name_len) —
+# (ptr, len) _view_parent_placeholder(name_ptr, name_len) —
 # "##parent-placeholder-<name>##" (Blade uses sha1(name))
-FN _parent_placeholder
+FN _view_parent_placeholder
     ENTER
     mov rbx, rdi
     mov r12, rsi
     lea rdi, [rsi + 24]
-    call _arena_alloc
+    call _core_arena_alloc
     test rax, rax
     jz 8f
     mov r13, rax
     mov rdi, rax
     LSTR rsi, "##parent-placeholder-"
-    call _buf_cstr
+    call _core_buf_cstr
     mov rdi, rax
     mov rsi, rbx
     mov rdx, r12
-    call _mem_copy
+    call _core_mem_copy
     mov byte ptr [rax], 35
     mov byte ptr [rax + 1], 35
     add rax, 2
@@ -519,17 +520,17 @@ FN _parent_placeholder
     xor edx, edx
     LEAVE
 
-# void _section_extend(name_ptr, name_len, content_ptr, content_len) —
+# void _view_section_extend(name_ptr, name_len, content_ptr, content_len) —
 # extendSection(): a section defined before keeps its content, with our
 # content standing in for its @parent
-FN _section_extend
+FN _view_section_extend
     ENTER
     mov rbx, rdi
     mov r12, rsi
     mov r13, rdx
     mov r14, rcx
     mov edx, 1
-    call _section_slot
+    call _view_section_slot
     test rax, rax
     jz 9f
     mov r15, rax
@@ -537,14 +538,14 @@ FN _section_extend
     jne 5f
     mov rdi, rbx
     mov rsi, r12
-    call _parent_placeholder
+    call _view_parent_placeholder
     mov rcx, rdx
     mov rdx, rax
     mov rdi, [r15 + 8]
     mov rsi, [r15 + 16]
     mov r8, r13
     mov r9, r14
-    call _str_replace_all
+    call _view_str_replace_all
     mov r13, rax
     mov r14, rdx
 5:  mov qword ptr [r15], V_STR
@@ -552,9 +553,9 @@ FN _section_extend
     mov [r15 + 16], r14
 9:  LEAVE
 
-# void _section_set(name_ptr, name_len, content_ptr, content_len, append) —
+# void _view_section_set(name_ptr, name_len, content_ptr, content_len, append) —
 # @overwrite (replace) / @append (concatenate)
-FN _section_set
+FN _view_section_set
     ENTER 16
     mov rbx, rdi
     mov r12, rsi
@@ -562,7 +563,7 @@ FN _section_set
     mov r14, rcx
     mov [rsp], r8
     mov edx, 1
-    call _section_slot
+    call _view_section_slot
     test rax, rax
     jz 9f
     mov r15, rax
@@ -576,7 +577,7 @@ FN _section_set
     mov ecx, V_STR
     mov r8, r13
     mov r9, r14
-    call _val_concat
+    call _core_val_concat
     mov r13, rdx
     mov r14, rcx
 5:  mov qword ptr [r15], V_STR
@@ -584,14 +585,14 @@ FN _section_set
     mov [r15 + 16], r14
 9:  LEAVE
 
-# (ptr, len, found) _section_yield(name_ptr, name_len) — yieldContent():
+# (ptr, len, found) _view_section_yield(name_ptr, name_len) — yieldContent():
 # the content without its @parent placeholder ("@@parent" reads "@parent")
-FN _section_yield
+FN _view_section_yield
     ENTER
     mov rbx, rdi
     mov r12, rsi
     xor edx, edx
-    call _section_slot
+    call _view_section_slot
     test rax, rax
     jz 8f
     cmp qword ptr [rax], V_STR
@@ -602,26 +603,26 @@ FN _section_yield
     mov ecx, 8
     LSTR r8, "--parent--holder--"
     mov r9d, 18
-    call _str_replace_all
+    call _view_str_replace_all
     mov r13, rax
     mov r14, rdx
     mov rdi, rbx
     mov rsi, r12
-    call _parent_placeholder
+    call _view_parent_placeholder
     mov rcx, rdx
     mov rdx, rax
     mov rdi, r13
     mov rsi, r14
     xor r8d, r8d
     xor r9d, r9d
-    call _str_replace_all
+    call _view_str_replace_all
     mov rdi, rax
     mov rsi, rdx
     LSTR rdx, "--parent--holder--"
     mov ecx, 18
     LSTR r8, "@parent"
     mov r9d, 7
-    call _str_replace_all
+    call _view_str_replace_all
     mov ecx, 1
     LEAVE
 8:  xor eax, eax
@@ -633,8 +634,8 @@ FN _section_yield
 #  Stacks — Factory::$pushes / $prepends: stack name => ARR(render count =>
 #  content). @stack prints the prepends (newest render first), then pushes.
 # ---------------------------------------------------------------------------
-# void _stack_extend(name_ptr, name_len, content_ptr, content_len, prepend)
-FN _stack_extend
+# void _view_stack_extend(name_ptr, name_len, content_ptr, content_len, prepend)
+FN _view_stack_extend
     ENTER 16
     mov rbx, rdi
     mov r12, rsi
@@ -649,7 +650,7 @@ FN _stack_extend
     test rdi, rdi
     jnz 2f
     mov edi, 4
-    call _arr_new
+    call _core_arr_new
     test rax, rax
     jz 9f
     mov [r15], rax
@@ -657,14 +658,14 @@ FN _stack_extend
 2:  mov esi, V_STR
     mov rdx, rbx
     mov rcx, r12
-    call _arr_slot
+    call _core_arr_slot
     test rax, rax
     jz 9f
     mov r15, rax
     cmp qword ptr [r15], V_ARRAY
     je 3f
     mov edi, 4
-    call _arr_new
+    call _core_arr_new
     test rax, rax
     jz 9f
     mov qword ptr [r15], V_ARRAY
@@ -674,7 +675,7 @@ FN _stack_extend
     mov esi, V_INT
     TLDG rdx, T_render_count
     xor ecx, ecx
-    call _arr_slot
+    call _core_arr_slot
     test rax, rax
     jz 9f
     mov r15, rax
@@ -695,7 +696,7 @@ FN _stack_extend
     mov ecx, V_STR
     mov r8, r13
     mov r9, r14
-5:  call _val_concat
+5:  call _core_val_concat
     mov r13, rdx
     mov r14, rcx
 6:  mov qword ptr [r15], V_STR
@@ -703,9 +704,9 @@ FN _stack_extend
     mov [r15 + 16], r14
 9:  LEAVE
 
-# bool _stack_yield(name_ptr, name_len) — yieldPushContent(): echo the
+# bool _view_stack_yield(name_ptr, name_len) — yieldPushContent(): echo the
 # stack; false when nothing was ever pushed or prepended to it
-FN _stack_yield
+FN _view_stack_yield
     ENTER
     mov rbx, rdi
     mov r12, rsi
@@ -716,7 +717,7 @@ FN _stack_yield
     mov esi, V_STR
     mov rdx, rbx
     mov rcx, r12
-    call _arr_find
+    call _core_arr_find
     test rax, rax
     jz 3f
     cmp qword ptr [rax], V_ARRAY
@@ -731,7 +732,7 @@ FN _stack_yield
     add rax, [r14 + ARR_ENTRIES]
     mov rdi, [rax + ENT_VAL + SLOT_A]
     mov rsi, [rax + ENT_VAL + SLOT_B]
-    call _echo
+    call _http_echo
     jmp 1b
 3:  TLDG rdi, T_pushes_arr
     test rdi, rdi
@@ -739,7 +740,7 @@ FN _stack_yield
     mov esi, V_STR
     mov rdx, rbx
     mov rcx, r12
-    call _arr_find
+    call _core_arr_find
     test rax, rax
     jz 6f
     cmp qword ptr [rax], V_ARRAY
@@ -753,7 +754,7 @@ FN _stack_yield
     add rax, [r14 + ARR_ENTRIES]
     mov rdi, [rax + ENT_VAL + SLOT_A]
     mov rsi, [rax + ENT_VAL + SLOT_B]
-    call _echo
+    call _http_echo
     inc r15
     jmp 4b
 6:  mov rax, r13
@@ -763,8 +764,8 @@ FN _stack_yield
 #  @once / @pushOnce keys — Blade gives each compiled occurrence a UUID; we
 #  key on (view file hash, offset), or on an explicit id
 # ---------------------------------------------------------------------------
-# bool _once_mark(k1, k2) — true the first time the key is seen
-FN _once_mark
+# bool _view_once_mark(k1, k2) — true the first time the key is seen
+FN _view_once_mark
     TLA r8, T_once_keys
     TLDG r9, T_once_count
     xor r10d, r10d
@@ -788,28 +789,28 @@ FN _once_mark
 5:  xor eax, eax
     ret
 
-# bool _once_first_at(at) — for the directive occurrence at `at`
-FN _once_first_at
+# bool _view_once_first_at(at) — for the directive occurrence at `at`
+FN _view_once_first_at
     ENTER
     mov rbx, rdi
     call _view_file_of
     mov rdi, rax
     mov rsi, rbx
     sub rsi, rdx
-    call _once_mark
+    call _view_once_mark
     LEAVE
 
-# bool _once_first_id(ptr, len) — for an explicit id
-FN _once_first_id
+# bool _view_once_first_id(ptr, len) — for an explicit id
+FN _view_once_first_id
     ENTER
-    call _fnv
+    call _view_fnv
     mov rdi, rax
     mov rsi, -1
-    call _once_mark
+    call _view_once_mark
     LEAVE
 
-# hash _fnv(ptr, len) — FNV-1a 64
-FN _fnv
+# hash _view_fnv(ptr, len) — FNV-1a 64
+FN _view_fnv
     mov rax, 0xcbf29ce484222325
     mov rcx, 0x100000001b3
 1:  test rsi, rsi
@@ -826,7 +827,7 @@ FN _fnv
 #  view('name') — View::render(): render the file; a view that used
 #  @extends then renders its layout at the end (Blade's compiled footer)
 # ---------------------------------------------------------------------------
-FN _view
+FN _view_make
     ENTER
     mov rbx, rdi
     xor eax, eax
@@ -840,7 +841,7 @@ FN _view
     TSTG rax, T_comp_cur_top
     TSTG rax, T_pending_ext
     TSTG rax, T_pending_ext+8
-    call _str_len
+    call _core_str_len
     mov r12, rax
     mov rdi, rbx
     mov rsi, rax
@@ -849,7 +850,7 @@ FN _view
     jz 8f
     mov rdi, rax
     mov rsi, rdx
-    call _render_file
+    call _view_render_file
     LEAVE
 8:  mov rdi, rbx
     mov rsi, r12
@@ -862,20 +863,20 @@ FN _view_not_found
     mov rbx, rdi
     mov r12, rsi
     mov edi, 500
-    call _response_status
+    call _http_response_status
     LSTR rdi, "View ["
-    call _echo_cstr
+    call _http_echo_cstr
     mov rdi, rbx
     mov rsi, r12
-    call _echo_e
+    call _http_echo_e
     LSTR rdi, "] not found."
-    call _echo_cstr
+    call _http_echo_cstr
     LEAVE
 
-# void _render_file(ptr, len) — one view's contents: render, then the
+# void _view_render_file(ptr, len) — one view's contents: render, then the
 # @extends layout (in a frame of its own, seeing our variables), then
 # ltrim() the whole output as PhpEngine does
-FN _render_file
+FN _view_render_file
     ENTER 64
     mov rbx, rdi
     mov r12, rsi
@@ -894,7 +895,7 @@ FN _render_file
     TSTG rax, T_render_count
     mov rdi, rbx
     mov rsi, r12
-    call _render
+    call _view_render
     TLDG r14, T_pending_ext
     TLDG r15, T_pending_ext+8
     mov rax, [rsp]
@@ -909,10 +910,10 @@ FN _render_file
     je 1f
     LSTR rdi, "\n"
     mov esi, 1
-    call _echo
+    call _http_echo
 1:  mov rdi, r14
     mov rsi, r15
-    call _blade_eval
+    call _view_blade_eval
     cmp rax, -1
     je 5f
     TOSTR
@@ -925,13 +926,13 @@ FN _render_file
     jz 4f
     mov r14, rax
     mov r15, rdx
-    call _view_frame_push
+    call _lang_view_frame_push
     mov [rsp + 48], rax
     mov rdi, r14
     mov rsi, r15
-    call _render_file
+    call _view_render_file
     mov rdi, [rsp + 48]
-    call _view_frame_pop
+    call _lang_view_frame_pop
     jmp 5f
 4:  mov rdi, [rsp + 32]
     mov rsi, [rsp + 40]
@@ -940,7 +941,7 @@ FN _render_file
     dec rax
     TSTG rax, T_render_count
     mov rdi, r13
-    call _response_ltrim_from
+    call _view_response_ltrim_from
     LEAVE
 9:  mov rax, [rsp]
     TSTG rax, T_pending_ext
@@ -951,93 +952,93 @@ FN _render_file
 # ---------------------------------------------------------------------------
 #  Expressions — the bridge to Expression.x86_64.s, with error reporting
 # ---------------------------------------------------------------------------
-# (t, a, b) _blade_eval(ptr, len) — V_UNDEF when the expression failed
-FN _blade_eval
+# (t, a, b) _view_blade_eval(ptr, len) — V_UNDEF when the expression failed
+FN _view_blade_eval
     ENTER
     mov rbx, rdi
     mov r12, rsi
     xor eax, eax
     TSTG rax, T_val_error
     TSTG rax, T_val_exc
-    call _expr_eval
+    call _lang_expr_eval
     TLDG r8, T_val_error
     test r8, r8
     jz 9f
     mov rdi, rbx
     mov rsi, r12
-    call _blade_report
+    call _view_blade_report
     mov rax, V_UNDEF
     xor edx, edx
     xor ecx, ecx
 9:  LEAVE
 
-# void _blade_exec(ptr, len) — @php block statements
-FN _blade_exec
+# void _view_blade_exec(ptr, len) — @php block statements
+FN _view_blade_exec
     ENTER
     mov rbx, rdi
     mov r12, rsi
     xor eax, eax
     TSTG rax, T_val_error
     TSTG rax, T_val_exc
-    call _expr_exec
+    call _lang_expr_exec
     TLDG rax, T_val_error
     test rax, rax
     jz 9f
     mov rdi, rbx
     mov rsi, r12
-    call _blade_report
+    call _view_blade_report
 9:  LEAVE
 
-# void _blade_assign(lv_ptr, lv_len, t, a, b) — @foreach targets
-FN _blade_assign
+# void _view_blade_assign(lv_ptr, lv_len, t, a, b) — @foreach targets
+FN _view_blade_assign
     ENTER
     mov rbx, rdi
     mov r12, rsi
     xor eax, eax
     TSTG rax, T_val_error
     TSTG rax, T_val_exc
-    call _expr_assign
+    call _lang_expr_assign
     TLDG rax, T_val_error
     test rax, rax
     jz 9f
     mov rdi, rbx
     mov rsi, r12
-    call _blade_report
+    call _view_blade_report
 9:  LEAVE
 
-# void _blade_report(expr_ptr, expr_len) — "Blade: <error> in: <expr>" on stderr
-FN _blade_report
+# void _view_blade_report(expr_ptr, expr_len) — "Blade: <error> in: <expr>" on stderr
+FN _view_blade_report
     ENTER
     mov rbx, rdi
     mov r12, rsi
     mov edi, 2
     LSTR rsi, "Blade: "
     mov edx, 7
-    call _write_all
+    call _core_write_all
     TLDG r13, T_val_error
     mov rdi, r13
-    call _str_len
+    call _core_str_len
     mov rdx, rax
     mov rsi, r13
     mov edi, 2
-    call _write_all
+    call _core_write_all
     mov edi, 2
     LSTR rsi, " in: "
     mov edx, 5
-    call _write_all
+    call _core_write_all
     mov edi, 2
     mov rsi, rbx
     mov rdx, r12
-    call _write_all
+    call _core_write_all
     mov edi, 2
     LSTR rsi, "\n"
     mov edx, 1
-    call _write_all
+    call _core_write_all
     LEAVE
 
-# index _find_top_level(ptr, len, needle_cstr) — first match outside quotes
+# index _view_find_top_level(ptr, len, needle_cstr) — first match outside quotes
 # and outside (), [], {}; -1 if none
-FN _find_top_level
+FN _view_find_top_level
     ENTER 16
     mov rbx, rdi
     mov r12, rsi
@@ -1083,7 +1084,7 @@ FN _find_top_level
     mov rsi, r12
     sub rsi, r14
     mov rdx, r13
-    call _slice_starts_cstr
+    call _core_slice_starts_cstr
     test rax, rax
     jz 8f
     mov rax, r14
@@ -1098,9 +1099,9 @@ FN _find_top_level
 9:  mov rax, -1
     LEAVE
 
-# index _find_close_paren(start, end) — the ')' closing an already-open '(',
+# index _view_find_close_paren(start, end) — the ')' closing an already-open '(',
 # skipping quoted strings (with backslash escapes); -1 if none
-FN _find_close_paren
+FN _view_find_close_paren
     mov rdx, rdi
     mov ecx, 1                          # depth
     xor r8d, r8d                        # open quote char, or 0
@@ -1142,8 +1143,8 @@ FN _find_close_paren
 # ---------------------------------------------------------------------------
 #  Directive parsing
 # ---------------------------------------------------------------------------
-# bool _is_word(c) — [A-Za-z0-9_] (PCRE \w); clobbers rcx
-FN _is_word
+# bool _view_is_word(c) — [A-Za-z0-9_] (PCRE \w); clobbers rcx
+FN _view_is_word
     lea ecx, [rdi - 48]
     cmp ecx, 9
     jbe 1f
@@ -1159,9 +1160,9 @@ FN _is_word
 1:  mov eax, 1
     ret
 
-# bool _cstr_eq_ci(cstr, ptr, len) — slice equals the lower-case cstr,
+# bool _view_cstr_eq_ci(cstr, ptr, len) — slice equals the lower-case cstr,
 # ignoring the slice's case
-FN _cstr_eq_ci
+FN _view_cstr_eq_ci
     xor ecx, ecx
 1:  movzx eax, byte ptr [rdi + rcx]
     cmp rcx, rdx
@@ -1184,12 +1185,12 @@ FN _cstr_eq_ci
 8:  xor eax, eax
     ret
 
-# entry _dir_parse(at, end) — the directive starting at '@', or 0 if this is
+# entry _view_dir_parse(at, end) — the directive starting at '@', or 0 if this is
 # not one. Blade's rule: '@' not preceded by a word character, then the
 # longest \w+ name, then optionally [ \t]* and a balanced (...). Fills _dir_tok.
 #   rbx at, r12 end, r13 name start, r14 name len, r15 entry,
 #   [rsp] args, [rsp+8] args len, [rsp+16] after, [rsp+24] name end
-FN _dir_parse
+FN _view_dir_parse
     ENTER 48
     mov rbx, rdi
     mov r12, rsi
@@ -1198,7 +1199,7 @@ FN _dir_parse
 1:  cmp r14, r12
     jae 2f
     movzx edi, byte ptr [r14]
-    call _is_word
+    call _view_is_word
     test eax, eax
     jz 2f
     inc r14
@@ -1206,7 +1207,7 @@ FN _dir_parse
 2:  sub r14, r13                        # name length
     jz 8f
     movzx edi, byte ptr [rbx - 1]       # \B@ — "a@b" is not a directive
-    call _is_word
+    call _view_is_word
     test eax, eax
     jz 3f
     mov rdi, rbx                        # ... unless '@' starts the file
@@ -1220,7 +1221,7 @@ FN _dir_parse
     mov rdi, [r15 + DIR_NAME]
     mov rsi, r13
     mov rdx, r14
-    call _cstr_eq_ci
+    call _view_cstr_eq_ci
     test eax, eax
     jnz 5f
     add r15, DIR_SIZE
@@ -1241,7 +1242,7 @@ FN _dir_parse
     mov [rsp + 16], rax
     lea rdi, [rax + 1]
     mov rsi, r12
-    call _find_close_paren
+    call _view_find_close_paren
     test rax, rax
     js 7f
     mov rcx, [rsp + 16]
@@ -1280,7 +1281,7 @@ FN _dir_parse
     mov rdi, [rsp]
     mov rsi, [rsp + 8]
     LSTR rdx, ","
-    call _find_top_level
+    call _view_find_top_level
     mov rcx, [rsp + 32]
     test rax, rax
     js 73f
@@ -1301,10 +1302,10 @@ FN _dir_parse
 8:  xor eax, eax
     LEAVE
 
-# at _dir_find_end(ptr, end) — the next MID or CLOSE directive at nesting
+# at _view_dir_find_end(ptr, end) — the next MID or CLOSE directive at nesting
 # depth 0 (nested blocks, comments and raw blocks are stepped over), or 0.
 # _dir_tok describes it.
-FN _dir_find_end
+FN _view_dir_find_end
     ENTER
     mov rbx, rdi
     mov r12, rsi
@@ -1322,14 +1323,14 @@ FN _dir_find_end
     mov rsi, r12
     sub rsi, rbx
     LSTR rdx, "{{--"
-    call _slice_starts_cstr
+    call _core_slice_starts_cstr
     test rax, rax
     jz 21b
     lea rdi, [rbx + 4]
     mov rsi, r12
     sub rsi, rdi
     LSTR rdx, "--}}"
-    call _mem_find_cstr
+    call _core_mem_find_cstr
     test rax, rax
     js 9f
     lea rbx, [rbx + rax + 8]
@@ -1343,7 +1344,7 @@ FN _dir_find_end
     jmp 1b
 31: mov rdi, rbx
     mov rsi, r12
-    call _dir_parse
+    call _view_dir_parse
     test rax, rax
     jz 21b
     TLA rax, T_dir_tok
@@ -1372,12 +1373,12 @@ FN _dir_find_end
     mov rsi, r12
     sub rsi, r14
     mov rdx, r15
-    call _mem_find_cstr
+    call _core_mem_find_cstr
     test rax, rax
     js 9f
     add r14, rax
     mov rdi, r15
-    call _str_len
+    call _core_str_len
     add r14, rax
 39: mov rbx, r14
     jmp 1b
@@ -1386,15 +1387,15 @@ FN _dir_find_end
 9:  xor eax, eax
     LEAVE
 
-# at _dir_skip_block(ptr, end) — the CLOSE directive ending the block whose
+# at _view_dir_skip_block(ptr, end) — the CLOSE directive ending the block whose
 # body starts at ptr (depth-0 MIDs are passed over), or 0. _dir_tok describes it.
-FN _dir_skip_block
+FN _view_dir_skip_block
     ENTER
     mov rbx, rdi
     mov r12, rsi
 1:  mov rdi, rbx
     mov rsi, r12
-    call _dir_find_end
+    call _view_dir_find_end
     test rax, rax
     jz 9f
     TLA rcx, T_dir_tok
@@ -1404,20 +1405,20 @@ FN _dir_skip_block
     jmp 1b
 9:  LEAVE
 
-# cursor _tok_next(end) — after the parsed directive, and the one newline
+# cursor _view_tok_next(end) — after the parsed directive, and the one newline
 # PHP's "?>" swallows
-FN _tok_next
+FN _view_tok_next
     mov rsi, rdi
     TLA rax, T_dir_tok
     mov rdi, [rax + DT_AFTER]
-    jmp _skip_nl
+    jmp _view_skip_nl
 
 # ---------------------------------------------------------------------------
-#  The control stack — running loops and @switch blocks. Each _render owns
+#  The control stack — running loops and @switch blocks. Each _view_render owns
 #  the entries from _ctl_base up, so @break can't escape an @include.
 # ---------------------------------------------------------------------------
-# entry _ctl_push() — a zeroed entry, or 0 when full
-FN _ctl_push
+# entry _view_ctl_push() — a zeroed entry, or 0 when full
+FN _view_ctl_push
     TLDG rcx, T_ctl_top
     cmp rcx, MAX_CTL
     jae 8f
@@ -1435,8 +1436,8 @@ FN _ctl_push
 8:  xor eax, eax
     ret
 
-# entry _ctl_peek() — the innermost entry of this render, or 0
-FN _ctl_peek
+# entry _view_ctl_peek() — the innermost entry of this render, or 0
+FN _view_ctl_peek
     TLDG rcx, T_ctl_top
     TLDG rdx, T_ctl_base
     cmp rcx, rdx
@@ -1449,11 +1450,11 @@ FN _ctl_peek
 8:  xor eax, eax
     ret
 
-# cursor _ctl_pop_exit() — leave the innermost construct: pop it (a foreach
+# cursor _view_ctl_pop_exit() — leave the innermost construct: pop it (a foreach
 # also pops its $loop) and return its CT_AFTER
-FN _ctl_pop_exit
+FN _view_ctl_pop_exit
     ENTER
-    call _ctl_peek
+    call _view_ctl_peek
     test rax, rax
     jz 8f
     mov rbx, rax
@@ -1469,7 +1470,7 @@ FN _ctl_pop_exit
     TSTG rcx, T_current_loop
     LSTR rdi, "loop"
     mov esi, 4
-    call _var_slot
+    call _lang_var_slot
     mov rcx, [r12 + LOOP_PARENT]
     test rcx, rcx
     jz 4f
@@ -1486,10 +1487,10 @@ FN _ctl_pop_exit
 8:  xor eax, eax
     LEAVE
 
-# cursor _ctl_advance(entry) — end of one pass through a loop body (the
+# cursor _view_ctl_advance(entry) — end of one pass through a loop body (the
 # closing directive, or @continue): start the next pass, or leave the loop.
 # The entry must be the innermost one.
-FN _ctl_advance
+FN _view_ctl_advance
     ENTER
     mov rbx, rdi
     mov rax, [rbx + CT_INDEX]
@@ -1501,27 +1502,27 @@ FN _ctl_advance
     cmp rax, CT_FOREACH
     jne 2f
     mov rdi, rbx
-    call _foreach_step
+    call _view_foreach_step
     jmp 7f
 2:  cmp rax, CT_FOR
     jne 3f
     mov rdi, [rbx + CT_P2]              # for: the step expressions
     mov rsi, [rbx + CT_L2]
-    call _eval_list
+    call _view_eval_list
 3:  mov rdi, [rbx + CT_P1]              # for/while: the condition
     mov rsi, [rbx + CT_L1]
-    call _eval_list
+    call _view_eval_list
     TRUTHY
 7:  test rax, rax
     jz 8f
     mov rax, [rbx + CT_BODY]
     LEAVE
-8:  call _ctl_pop_exit
+8:  call _view_ctl_pop_exit
     LEAVE
 
-# bool _foreach_step(entry) — bind the targets and $loop for iteration
+# bool _view_foreach_step(entry) — bind the targets and $loop for iteration
 # CT_INDEX; false when the collection is exhausted
-FN _foreach_step
+FN _view_foreach_step
     ENTER
     mov rbx, rdi
     mov r12, [rbx + CT_INDEX]
@@ -1543,13 +1544,13 @@ FN _foreach_step
     mov rdx, [r13 + ENT_KEY + SLOT_T]
     mov rcx, [r13 + ENT_KEY + SLOT_A]
     mov r8, [r13 + ENT_KEY + SLOT_B]
-    call _blade_assign
+    call _view_blade_assign
 2:  mov rdi, [rbx + CT_P2]
     mov rsi, [rbx + CT_L2]
     mov rdx, [r13 + ENT_VAL + SLOT_T]
     mov rcx, [r13 + ENT_VAL + SLOT_A]
     mov r8, [r13 + ENT_VAL + SLOT_B]
-    call _blade_assign
+    call _view_blade_assign
     jmp 5f
 3:  mov rax, [rbx + CT_COLL + 8]        # table row
     cmp r12, [rax + COLL_COUNT]
@@ -1561,7 +1562,7 @@ FN _foreach_step
     mov edx, V_INT
     mov rcx, r12
     xor r8d, r8d
-    call _blade_assign
+    call _view_blade_assign
 4:  mov rax, [rbx + CT_COLL + 8]
     mov r8, [rax + COLL_NFIELDS]
     imul r8, r12
@@ -1571,12 +1572,12 @@ FN _foreach_step
     mov edx, V_ROW
     mov rdi, [rbx + CT_P2]
     mov rsi, [rbx + CT_L2]
-    call _blade_assign
+    call _view_blade_assign
 5:  mov r14, [rbx + CT_LOOP]            # $loop = $__env->getLastLoop()
     mov [r14 + LOOP_INDEX], r12
     LSTR rdi, "loop"
     mov esi, 4
-    call _var_slot
+    call _lang_var_slot
     mov qword ptr [rax], V_OBJECT
     mov qword ptr [rax + 8], OBJ_LOOP
     mov [rax + 16], r14
@@ -1585,9 +1586,9 @@ FN _foreach_step
 8:  xor eax, eax
     LEAVE
 
-# (t, a, b) _eval_list(ptr, len) — PHP's comma list in a for(;;) clause:
+# (t, a, b) _view_eval_list(ptr, len) — PHP's comma list in a for(;;) clause:
 # evaluate each expression, return the last value; true when empty
-FN _eval_list
+FN _view_eval_list
     ENTER 16
     mov rbx, rdi
     mov r12, rsi
@@ -1596,20 +1597,20 @@ FN _eval_list
     xor r15d, r15d
 1:  mov rdi, rbx
     mov rsi, r12
-    call _trim
+    call _core_trim
     test rdx, rdx
     jz 9f
     mov rdi, rbx
     mov rsi, r12
     LSTR rdx, ","
-    call _find_top_level
+    call _view_find_top_level
     test rax, rax
     jns 2f
     mov rax, r12
 2:  mov [rsp], rax
     mov rdi, rbx
     mov rsi, rax
-    call _blade_eval
+    call _view_blade_eval
     mov r13, rax
     mov r14, rdx
     mov r15, rcx
@@ -1628,8 +1629,8 @@ FN _eval_list
 # ---------------------------------------------------------------------------
 #  The renderer
 # ---------------------------------------------------------------------------
-# void _render(ptr, len)   rbx cursor, r12 end, r15 the caller's _ctl_base
-FN _render
+# void _view_render(ptr, len)   rbx cursor, r12 end, r15 the caller's _ctl_base
+FN _view_render
     ENTER
     TLDG r15, T_ctl_base                  # this render's control-stack frame
     TLDG rax, T_ctl_top
@@ -1662,7 +1663,7 @@ Lr_loop:
     mov rdi, rbx
     mov rsi, r13
     sub rsi, rbx
-    call _echo
+    call _http_echo
     mov rbx, r13
     jmp Lr_loop
 3:  cmp byte ptr [rbx], 64
@@ -1679,7 +1680,7 @@ Lr_comment:
     mov rsi, r12
     sub rsi, rdi
     LSTR rdx, "--}}"
-    call _mem_find_cstr
+    call _core_mem_find_cstr
     test rax, rax
     js Lr_done
     lea rbx, [rbx + rax + 8]
@@ -1691,19 +1692,19 @@ Lr_echo:
     mov rsi, r12
     sub rsi, r13
     LSTR rdx, "}}"
-    call _mem_find_cstr
+    call _core_mem_find_cstr
     test rax, rax
     js Lr_literal1
     mov r14, rax
     mov rdi, r13
     mov rsi, r14
-    call _blade_eval
+    call _view_blade_eval
     cmp rax, -1                         # failed: output nothing
     je 4f
     mov rdi, rax
     mov rsi, rdx
     mov rdx, rcx
-    call _echo_value_e                  # e(): Htmlable values are not escaped
+    call _view_echo_value_e                  # e(): Htmlable values are not escaped
 4:  lea rbx, [r13 + r14 + 2]
     TSTG rbx, T_last_tag_end
     jmp Lr_loop
@@ -1714,19 +1715,19 @@ Lr_raw:
     mov rsi, r12
     sub rsi, r13
     LSTR rdx, "!!}"
-    call _mem_find_cstr
+    call _core_mem_find_cstr
     test rax, rax
     js Lr_literal1
     mov r14, rax
     mov rdi, r13
     mov rsi, r14
-    call _blade_eval
+    call _view_blade_eval
     cmp rax, -1
     je 4f
     TOSTR
     mov rdi, rax
     mov rsi, rdx
-    call _echo
+    call _http_echo
 4:  lea rbx, [r13 + r14 + 3]
     TSTG rbx, T_last_tag_end
     jmp Lr_loop
@@ -1734,7 +1735,7 @@ Lr_raw:
 Lr_tag:                                 # <x-component> / <x-slot> (Components.x86_64.s)
     mov rdi, rbx
     mov rsi, r12
-    call _comp_tag
+    call _view_comp_tag
     test rax, rax
     jz Lr_literal1
     mov rbx, rax
@@ -1743,7 +1744,7 @@ Lr_tag:                                 # <x-component> / <x-slot> (Components.x
 Lr_literal1:
     mov rdi, rbx
     mov esi, 1
-    call _echo
+    call _http_echo
     inc rbx
     jmp Lr_loop
 
@@ -1752,7 +1753,7 @@ Lr_at:
     AT "@{{", Lr_atbrace
     mov rdi, rbx
     mov rsi, r12
-    call _dir_parse
+    call _view_dir_parse
     test rax, rax
     jz Lr_literal1
     mov r13, [rax + DIR_HANDLER]        # cursor handler(at, end)
@@ -1769,7 +1770,7 @@ Lr_at:
     cmp rcx, rbx
     ja 1f
     mov r14, rcx
-1:  LA rax, _bd_extends                 # (@extends compiles to nothing)
+1:  LA rax, _view_bd_extends                 # (@extends compiles to nothing)
     cmp r13, rax
     je Lr_loop
     TSTG r14, T_last_tag_end
@@ -1778,22 +1779,22 @@ Lr_at:
 Lr_atat:
     lea rdi, [rbx + 1]
     mov esi, 1
-    call _echo
+    call _http_echo
     add rbx, 2
     jmp Lr_loop
 
 Lr_atbrace:                             # @{{ => literal "{{"
     lea rdi, [rbx + 1]
     mov esi, 2
-    call _echo
+    call _http_echo
     add rbx, 3
     jmp Lr_loop
 
 Lr_done:
-1:  call _ctl_peek                      # unwind constructs left open
+1:  call _view_ctl_peek                      # unwind constructs left open
     test rax, rax
     jz 2f
-    call _ctl_pop_exit
+    call _view_ctl_pop_exit
     jmp 1b
 2:  TSTG r15, T_ctl_base
     TLA rax, T_view_depth
@@ -1802,17 +1803,17 @@ Lr_done:
 
 # ---------------------------------------------------------------------------
 #  Directive handlers: cursor handler(at, end), the directive in _dir_tok.
-#  Statement directives compile to <?php ... ?>, so most end in _tok_next.
+#  Statement directives compile to <?php ... ?>, so most end in _view_tok_next.
 # ---------------------------------------------------------------------------
 # @endif @endunless @endisset @endempty @endenv @endproduction @endforelse
 # @endonce — nothing left to do
-FN _bd_end
+FN _view_bd_end
     mov rdi, rsi
-    jmp _tok_next
+    jmp _view_tok_next
 
-# cursor _if_tail(cond, end) — the rest of an @if-like directive: run the
+# cursor _view_if_tail(cond, end) — the rest of an @if-like directive: run the
 # body, or jump to the first @elseif that holds, the @else, or past the end
-FN _if_tail
+FN _view_if_tail
     ENTER
     mov r12, rsi
     TLA rax, T_dir_tok
@@ -1821,11 +1822,11 @@ FN _if_tail
     jz 1f
     mov rdi, rbx
     mov rsi, r12
-    call _skip_nl
+    call _view_skip_nl
     LEAVE
 1:  mov rdi, rbx
     mov rsi, r12
-    call _dir_find_end
+    call _view_dir_find_end
     test rax, rax
     jz 8f
     TLA rax, T_dir_tok
@@ -1840,7 +1841,7 @@ FN _if_tail
     jz 1b
     jmp 7f
 21: mov rcx, [rcx + DIR_HANDLER]
-2:  LA rdx, _bd_else
+2:  LA rdx, _view_bd_else
     cmp rcx, rdx
     jne 1b
     cmp qword ptr [rax + DT_NLEN], 4    # "else"
@@ -1849,49 +1850,49 @@ FN _if_tail
     mov rsi, [rax + DT_ALEN]
     test rdi, rdi
     jz 1b
-    call _blade_eval
+    call _view_blade_eval
     TRUTHY
     test rax, rax
     jz 1b
 7:  mov rdi, rbx
     mov rsi, r12
-    call _skip_nl
+    call _view_skip_nl
     LEAVE
 8:  mov rax, r12
     LEAVE
 
 # @if(cond)
-FN _bd_if
+FN _view_bd_if
     ENTER
     mov r12, rsi
     TLA rax, T_dir_tok
     mov rdi, [rax + DT_ARGS]
     mov rsi, [rax + DT_ALEN]
-    call _blade_eval
+    call _view_blade_eval
     TRUTHY
     mov rdi, rax
     mov rsi, r12
-    call _if_tail
+    call _view_if_tail
     LEAVE
 
 # @unless(cond)
-FN _bd_unless
+FN _view_bd_unless
     ENTER
     mov r12, rsi
     TLA rax, T_dir_tok
     mov rdi, [rax + DT_ARGS]
     mov rsi, [rax + DT_ALEN]
-    call _blade_eval
+    call _view_blade_eval
     TRUTHY
     xor rax, 1
     mov rdi, rax
     mov rsi, r12
-    call _if_tail
+    call _view_if_tail
     LEAVE
 
 # @isset(...) / @empty(...) — the name and its (...) are already the PHP
 # expression isset(...) / empty(...)
-FN _bd_isset
+FN _view_bd_isset
     ENTER
     mov r12, rsi
     TLA rax, T_dir_tok
@@ -1903,29 +1904,29 @@ FN _bd_isset
     jz 1f
     lea rsi, [rcx + rdx + 1]
     sub rsi, rdi
-    call _blade_eval
+    call _view_blade_eval
     TRUTHY
     mov r8, rax
 1:  mov rdi, r8
     mov rsi, r12
-    call _if_tail
+    call _view_if_tail
     LEAVE
 
 # @empty(x) is a conditional; a bare @empty ends a @forelse body
-FN _bd_empty
+FN _view_bd_empty
     TLA rax, T_dir_tok
     cmp qword ptr [rax + DT_ARGS], 0
-    jne _bd_isset
-    jmp _bd_loop_end
+    jne _view_bd_isset
+    jmp _view_bd_loop_end
 
 # @env('local') / @env(['local', 'staging']) / @env('a', 'b') —
 # app()->environment(...): does APP_ENV equal any of them
 #   rbx env ptr, [rsp] env len, r12 end, r13/r14 remaining args, r15 result,
 #   [rsp+8] comma, [rsp+16] array cursor, [rsp+24] entries left
-FN _bd_env
+FN _view_bd_env
     ENTER 32
     mov r12, rsi
-    call _app_env
+    call _view_app_env
     mov rbx, rax
     mov [rsp], rdx
     TLA rax, T_dir_tok
@@ -1937,21 +1938,21 @@ FN _bd_env
 1:  mov rdi, r13
     mov rsi, r14
     LSTR rdx, ","
-    call _find_top_level
+    call _view_find_top_level
     test rax, rax
     jns 2f
     mov rax, r14
 2:  mov [rsp + 8], rax
     mov rdi, r13
     mov rsi, rax
-    call _blade_eval
+    call _view_blade_eval
     cmp rax, V_STR
     jne 4f
     mov rsi, rdx
     mov rdx, rcx
     mov rcx, rbx
     mov r8, [rsp]
-    call _slice_eq
+    call _view_slice_eq
     or r15, rax
     jmp 6f
 4:  cmp rax, V_ARRAY
@@ -1969,7 +1970,7 @@ FN _bd_env
     mov rdx, [rax + ENT_VAL + SLOT_B]
     mov rcx, rbx
     mov r8, [rsp]
-    call _slice_eq
+    call _view_slice_eq
     or r15, rax
 51: add qword ptr [rsp + 16], ENT_SIZE
     dec qword ptr [rsp + 24]
@@ -1983,29 +1984,29 @@ FN _bd_env
     jmp 1b
 9:  mov rdi, r15
     mov rsi, r12
-    call _if_tail
+    call _view_if_tail
     LEAVE
 
 # @production — app()->environment('production')
-FN _bd_production
+FN _view_bd_production
     ENTER
     mov r12, rsi
-    call _app_env
+    call _view_app_env
     mov rcx, rax
     mov r8, rdx
     LSTR rsi, "production"
     mov edx, 10
-    call _slice_eq
+    call _view_slice_eq
     mov rdi, rax
     mov rsi, r12
-    call _if_tail
+    call _view_if_tail
     LEAVE
 
-# (ptr, len) _app_env() — APP_ENV, "production" when unset
-FN _app_env
+# (ptr, len) _view_app_env() — APP_ENV, "production" when unset
+FN _view_app_env
     sub rsp, 8
     LSTR rdi, "APP_ENV"
-    call _env
+    call _dotenv_env
     test rax, rax
     jnz 1f
     LSTR rax, "production"
@@ -2013,29 +2014,29 @@ FN _app_env
 1:  add rsp, 8
     ret
 
-# bool _slice_eq(_, p1, l1, p2, l2) — rdi ignored (so a V_STR value's
+# bool _view_slice_eq(_, p1, l1, p2, l2) — rdi ignored (so a V_STR value's
 # (t, a, b) can be passed straight through)
-FN _slice_eq
+FN _view_slice_eq
     cmp rdx, r8
     jne 8f
     mov rdi, rsi
     mov rsi, rcx
-    jmp _mem_eq
+    jmp _core_mem_eq
 8:  xor eax, eax
     ret
 
 # @elseif / @else reached from a branch that ran: skip to the block's end
-FN _bd_else
+FN _view_bd_else
     ENTER
     mov r12, rsi
     TLA rax, T_dir_tok
     mov rdi, [rax + DT_AFTER]
     mov rsi, r12
-    call _dir_skip_block
+    call _view_dir_skip_block
     test rax, rax
     jz 8f
     mov rdi, r12
-    call _tok_next
+    call _view_tok_next
     LEAVE
 8:  mov rax, r12
     LEAVE
@@ -2045,14 +2046,14 @@ FN _bd_else
 # (loose ==, in order), else @default, else past @endswitch.
 #   rbx cursor, r12 end, r13 matching case body, r14 @default body,
 #   r15 @endswitch, [rsp] subject, [rsp+24] after
-FN _bd_switch
+FN _view_bd_switch
     ENTER 32
     mov r12, rsi
     TLA rax, T_dir_tok
     mov rdi, [rax + DT_ARGS]
     mov rsi, [rax + DT_ALEN]
     mov rbx, [rax + DT_AFTER]
-    call _blade_eval
+    call _view_blade_eval
     mov [rsp], rax                      # the subject
     mov [rsp + 8], rdx
     mov [rsp + 16], rcx
@@ -2060,7 +2061,7 @@ FN _bd_switch
     xor r14d, r14d
 1:  mov rdi, rbx
     mov rsi, r12
-    call _dir_find_end
+    call _view_dir_find_end
     test rax, rax
     jz 8f
     mov r15, rax
@@ -2070,7 +2071,7 @@ FN _bd_switch
     je 5f
     mov rcx, [rax + DT_ENTRY]
     mov rcx, [rcx + DIR_HANDLER]
-    LA rdx, _bd_case
+    LA rdx, _view_bd_case
     cmp rcx, rdx
     jne 1b
     test r13, r13                       # matched already: just find the end
@@ -2081,31 +2082,31 @@ FN _bd_switch
     mov rsi, [rax + DT_ALEN]
     test rdi, rdi
     jz 1b
-    call _blade_eval
+    call _view_blade_eval
     mov r9, rcx
     mov r8, rdx
     mov rcx, rax
     mov rdi, [rsp]
     mov rsi, [rsp + 8]
     mov rdx, [rsp + 16]
-    call _val_loose_eq
+    call _core_val_loose_eq
     test rax, rax
     jz 1b
     mov rdi, rbx
     mov rsi, r12
-    call _skip_nl
+    call _view_skip_nl
     mov r13, rax
     jmp 1b
 3:  test r14, r14
     jnz 1b
     mov rdi, rbx
     mov rsi, r12
-    call _skip_nl
+    call _view_skip_nl
     mov r14, rax
     jmp 1b
 5:  mov rdi, rbx                        # r15 = @endswitch
     mov rsi, r12
-    call _skip_nl
+    call _view_skip_nl
     mov [rsp + 24], rax
     test r13, r13
     jnz 6f
@@ -2113,7 +2114,7 @@ FN _bd_switch
     test r13, r13
     jnz 6f
     jmp 9f                              # rax = after
-6:  call _ctl_push
+6:  call _view_ctl_push
     test rax, rax
     jz 7f
     mov qword ptr [rax + CT_KIND], CT_SWITCH
@@ -2126,29 +2127,29 @@ FN _bd_switch
     LEAVE
 
 # @case / @default reached by falling through
-FN _bd_case
+FN _view_bd_case
     mov rdi, rsi
-    jmp _tok_next
+    jmp _view_tok_next
 
 # @endswitch
-FN _bd_endswitch
+FN _view_bd_endswitch
     ENTER
     mov rbx, rdi
     mov r12, rsi
-    call _ctl_peek
+    call _view_ctl_peek
     test rax, rax
     jz 1f
     cmp qword ptr [rax + CT_KIND], CT_SWITCH
     jne 1f
     cmp [rax + CT_CLOSE], rbx
     jne 1f
-    call _ctl_pop_exit
+    call _view_ctl_pop_exit
 1:  mov rdi, r12
-    call _tok_next
+    call _view_tok_next
     LEAVE
 
 # @break / @break(cond) — leave the innermost loop or @switch
-FN _bd_break
+FN _view_bd_break
     ENTER
     mov r12, rsi
     TLA rax, T_dir_tok
@@ -2156,22 +2157,22 @@ FN _bd_break
     mov rsi, [rax + DT_ALEN]
     test rdi, rdi
     jz 1f
-    call _blade_eval
+    call _view_blade_eval
     TRUTHY
     test rax, rax
     jz 7f
-1:  call _ctl_peek
+1:  call _view_ctl_peek
     test rax, rax
     jz 7f
-    call _ctl_pop_exit
+    call _view_ctl_pop_exit
     LEAVE
 7:  mov rdi, r12
-    call _tok_next
+    call _view_tok_next
     LEAVE
 
 # @continue / @continue(cond) — next pass of the innermost loop (PHP treats
 # a @switch as a loop here, so inside one it acts like @break)
-FN _bd_continue
+FN _view_bd_continue
     ENTER
     mov r12, rsi
     TLA rax, T_dir_tok
@@ -2179,58 +2180,58 @@ FN _bd_continue
     mov rsi, [rax + DT_ALEN]
     test rdi, rdi
     jz 1f
-    call _blade_eval
+    call _view_blade_eval
     TRUTHY
     test rax, rax
     jz 7f
-1:  call _ctl_peek
+1:  call _view_ctl_peek
     test rax, rax
     jz 7f
     cmp qword ptr [rax + CT_KIND], CT_SWITCH
     jne 2f
-    call _ctl_pop_exit
+    call _view_ctl_pop_exit
     LEAVE
 2:  mov rdi, rax
-    call _ctl_advance
+    call _view_ctl_advance
     LEAVE
 7:  mov rdi, r12
-    call _tok_next
+    call _view_tok_next
     LEAVE
 
 # @endforeach @endfor @endwhile, and a bare @empty in @forelse: if this is
 # the innermost loop's closing directive, take the next pass
-FN _bd_loop_end
+FN _view_bd_loop_end
     ENTER
     mov rbx, rdi
     mov r12, rsi
-    call _ctl_peek
+    call _view_ctl_peek
     test rax, rax
     jz 1f
     cmp [rax + CT_CLOSE], rbx
     jne 1f
     mov rdi, rax
-    call _ctl_advance
+    call _view_ctl_advance
     LEAVE
 1:  mov rdi, r12
-    call _tok_next
+    call _view_tok_next
     LEAVE
 
 # @foreach(EXPR as $v) / (EXPR as $k => $v)
-FN _bd_foreach
+FN _view_bd_foreach
     xor edx, edx
-    jmp _foreach_begin
+    jmp _view_foreach_begin
 
 # @forelse(EXPR as ...) ... @empty ... @endforelse
-FN _bd_forelse
+FN _view_bd_forelse
     mov edx, 1
-    jmp _foreach_begin
+    jmp _view_foreach_begin
 
-# cursor _foreach_begin(at, end, is_forelse)
+# cursor _view_foreach_begin(at, end, is_forelse)
 #   rbx entry, r12 end, r13/r14 args, r15 body,
 #   [rsp] scratch (found directive, then " as " offset),
 #   [rsp+8] after the bare @empty, [rsp+16] is_forelse / scratch,
 #   [rsp+24] the bare @empty / scratch, [rsp+32] after / scratch
-FN _foreach_begin
+FN _view_foreach_begin
     ENTER 48
     mov r12, rsi
     mov [rsp + 16], rdx
@@ -2239,13 +2240,13 @@ FN _foreach_begin
     mov r14, [rax + DT_ALEN]
     mov rdi, [rax + DT_AFTER]
     mov rsi, r12
-    call _skip_nl
+    call _view_skip_nl
     mov r15, rax                        # body
     mov qword ptr [rsp + 8], 0          # forelse: after the bare @empty
     mov qword ptr [rsp + 24], 0         # the bare @empty
     mov rdi, rax
 1:  mov rsi, r12                        # find the end of the body
-    call _dir_find_end
+    call _view_dir_find_end
     test rax, rax
     jz 8f
     mov [rsp], rax
@@ -2258,12 +2259,12 @@ FN _foreach_begin
     jne 2f
     mov rdx, [rcx + DT_ENTRY]
     mov rdx, [rdx + DIR_HANDLER]
-    LA r8, _bd_empty
+    LA r8, _view_bd_empty
     cmp rdx, r8
     jne 2f
     mov [rsp + 24], rax
     mov rdi, r12
-    call _tok_next
+    call _view_tok_next
     mov [rsp + 8], rax
     mov rdi, rax
     jmp 1b
@@ -2275,9 +2276,9 @@ FN _foreach_begin
     mov rax, [rsp]
     mov [rsp + 24], rax
 4:  mov rdi, r12
-    call _tok_next
+    call _view_tok_next
     mov [rsp + 32], rax                 # after the whole construct
-    call _ctl_push
+    call _view_ctl_push
     test rax, rax
     jz 8f
     mov rbx, rax
@@ -2292,7 +2293,7 @@ FN _foreach_begin
     mov rdi, r13                        # "EXPR as TARGETS"
     mov rsi, r14
     LSTR rdx, " as "
-    call _find_top_level
+    call _view_find_top_level
     test rax, rax
     js 6f
     mov [rsp], rax
@@ -2300,19 +2301,19 @@ FN _foreach_begin
     mov rsi, r14
     sub rsi, rax
     sub rsi, 4
-    call _trim
+    call _core_trim
     mov [rsp + 16], rax
     mov [rsp + 24], rdx
     mov rdi, rax
     mov rsi, rdx
     LSTR rdx, "=>"
-    call _find_top_level
+    call _view_find_top_level
     test rax, rax
     js 41f
     mov [rsp + 32], rax
     mov rdi, [rsp + 16]
     mov rsi, rax
-    call _trim
+    call _core_trim
     mov [rbx + CT_P1], rax              # $key
     mov [rbx + CT_L1], rdx
     mov rax, [rsp + 32]
@@ -2321,7 +2322,7 @@ FN _foreach_begin
     mov rsi, [rsp + 24]
     sub rsi, rax
     sub rsi, 2
-    call _trim
+    call _core_trim
     mov [rbx + CT_P2], rax              # $value
     mov [rbx + CT_L2], rdx
     jmp 5f
@@ -2331,7 +2332,7 @@ FN _foreach_begin
     mov [rbx + CT_L2], rax
 5:  mov rdi, r13                        # the collection
     mov rsi, [rsp]
-    call _blade_eval
+    call _view_blade_eval
     mov [rbx + CT_COLL], rax
     mov [rbx + CT_COLL + 8], rdx
     mov [rbx + CT_COLL + 16], rcx
@@ -2343,10 +2344,10 @@ FN _foreach_begin
 51: mov rdi, rax
     mov rsi, rdx
     mov rdx, rcx
-    call _val_count
+    call _core_val_count
     mov [rsp + 16], rax
 52: mov edi, LOOP_SIZE                  # $__env->addLoop()
-    call _arena_alloc
+    call _core_arena_alloc
     test rax, rax
     jz 6f
     TLDG rcx, T_current_loop
@@ -2367,13 +2368,13 @@ FN _foreach_begin
     mov rcx, [rbx + CT_COLL + 8]
     mov qword ptr [rcx + ARR_OWNER], 0
 54: mov rdi, rbx
-    call _foreach_step
+    call _view_foreach_step
     test rax, rax
     jz 6f
     mov rax, [rbx + CT_BODY]
     LEAVE
 6:  mov r13, [rbx + CT_EMPTY]           # nothing to iterate
-    call _ctl_pop_exit
+    call _view_ctl_pop_exit
     test r13, r13
     jz 7f
     mov rax, r13                        # @forelse: run the @empty branch
@@ -2385,7 +2386,7 @@ FN _foreach_begin
 #   rbx entry, r12 end, r13/r14 args (r14 later the cond length), r15 body,
 #   [rsp] @endfor, [rsp+8] after, [rsp+16] init length, [rsp+24] cond start,
 #   [rsp+32] length from cond start
-FN _bd_for
+FN _view_bd_for
     ENTER 48
     mov r12, rsi
     TLA rax, T_dir_tok
@@ -2393,21 +2394,21 @@ FN _bd_for
     mov r14, [rax + DT_ALEN]
     mov rdi, [rax + DT_AFTER]
     mov rsi, r12
-    call _skip_nl
+    call _view_skip_nl
     mov r15, rax                        # body
     mov rdi, rax
     mov rsi, r12
-    call _dir_skip_block
+    call _view_dir_skip_block
     test rax, rax
     jz 8f
     mov [rsp], rax                      # @endfor
     mov rdi, r12
-    call _tok_next
+    call _view_tok_next
     mov [rsp + 8], rax                  # after
     mov rdi, r13
     mov rsi, r14
     LSTR rdx, ";"
-    call _find_top_level
+    call _view_find_top_level
     test rax, rax
     js 7f
     mov [rsp + 16], rax                 # init length
@@ -2420,11 +2421,11 @@ FN _bd_for
     mov rdi, rcx
     mov rsi, rdx
     LSTR rdx, ";"
-    call _find_top_level
+    call _view_find_top_level
     test rax, rax
     js 7f
     mov r14, rax                        # cond length
-    call _ctl_push
+    call _view_ctl_push
     test rax, rax
     jz 7f
     mov rbx, rax
@@ -2445,16 +2446,16 @@ FN _bd_for
     mov [rbx + CT_L2], rax
     mov rdi, r13
     mov rsi, [rsp + 16]
-    call _eval_list                     # init
+    call _view_eval_list                     # init
     mov rdi, [rbx + CT_P1]
     mov rsi, [rbx + CT_L1]
-    call _eval_list
+    call _view_eval_list
     TRUTHY
     test rax, rax
     jz 6f
     mov rax, r15
     LEAVE
-6:  call _ctl_pop_exit
+6:  call _view_ctl_pop_exit
     LEAVE
 7:  mov rax, [rsp + 8]                  # malformed: skip the loop
     LEAVE
@@ -2462,7 +2463,7 @@ FN _bd_for
     LEAVE
 
 # @while(cond)
-FN _bd_while
+FN _view_bd_while
     ENTER 16
     mov r12, rsi
     TLA rax, T_dir_tok
@@ -2470,18 +2471,18 @@ FN _bd_while
     mov r14, [rax + DT_ALEN]
     mov rdi, [rax + DT_AFTER]
     mov rsi, r12
-    call _skip_nl
+    call _view_skip_nl
     mov r15, rax                        # body
     mov rdi, rax
     mov rsi, r12
-    call _dir_skip_block
+    call _view_dir_skip_block
     test rax, rax
     jz 8f
     mov [rsp], rax                      # @endwhile
     mov rdi, r12
-    call _tok_next
+    call _view_tok_next
     mov [rsp + 8], rax                  # after
-    call _ctl_push
+    call _view_ctl_push
     test rax, rax
     jz 7f
     mov rbx, rax
@@ -2495,13 +2496,13 @@ FN _bd_while
     mov [rbx + CT_L1], r14
     mov rdi, r13
     mov rsi, r14
-    call _eval_list
+    call _view_eval_list
     TRUTHY
     test rax, rax
     jz 6f
     mov rax, r15
     LEAVE
-6:  call _ctl_pop_exit
+6:  call _view_ctl_pop_exit
     LEAVE
 7:  mov rax, [rsp + 8]
     LEAVE
@@ -2510,7 +2511,7 @@ FN _bd_while
 
 # @once ... @endonce / @once('id') — once per render, keyed by the
 # directive's place in its view file (Blade keys each compiled occurrence)
-FN _bd_once
+FN _view_bd_once
     ENTER
     mov rbx, rdi
     mov r12, rsi
@@ -2519,27 +2520,27 @@ FN _bd_once
     mov rsi, [rax + DT_ALEN]
     test rdi, rdi
     jz 1f
-    call _blade_eval
+    call _view_blade_eval
     TOSTR
     mov rdi, rax
     mov rsi, rdx
-    call _once_first_id
+    call _view_once_first_id
     jmp 2f
 1:  mov rdi, rbx
-    call _once_first_at
+    call _view_once_first_at
 2:  test rax, rax
     jz 5f
     mov rdi, r12
-    call _tok_next
+    call _view_tok_next
     LEAVE
 5:  TLA rax, T_dir_tok                    # rendered before: skip the block
     mov rdi, [rax + DT_AFTER]
     mov rsi, r12
-    call _skip_past_block
+    call _view_skip_past_block
     LEAVE
 
 # @checked(c) @selected(c) @disabled(c) @readonly(c) @required(c)
-FN _bd_attr
+FN _view_bd_attr
     ENTER
     mov r12, rsi
     TLA rax, T_dir_tok
@@ -2548,32 +2549,32 @@ FN _bd_attr
     mov rsi, [rax + DT_ALEN]
     test rdi, rdi
     jz 8f
-    call _blade_eval
+    call _view_blade_eval
     TRUTHY
     test rax, rax
     jz 8f
     mov rdi, [r13 + DIR_NAME]
-    call _echo_cstr
+    call _http_echo_cstr
 8:  mov rdi, r12
-    call _tok_next
+    call _view_tok_next
     LEAVE
 
 # @class([...]) => class="..." (Arr::toCssClasses)
-FN _bd_class
+FN _view_bd_class
     xor edx, edx
-    jmp _css_list
+    jmp _view_css_list
 
 # @style([...]) => style="...;" (Arr::toCssStyles)
-FN _bd_style
+FN _view_bd_style
     mov edx, 1
-    jmp _css_list
+    jmp _view_css_list
 
-# cursor _css_list(at, end, is_style). Int keys always contribute their
+# cursor _view_css_list(at, end, is_style). Int keys always contribute their
 # value, string keys contribute themselves when their value is truthy.
 # Compiles to attr="<?php echo ...; ?>", so no newline is eaten.
 #   rbx after, r12 is_style, r13 first, r14 entry, r15 entries left,
 #   [rsp] the value
-FN _css_list
+FN _view_css_list
     ENTER 32
     mov r12, rdx
     TLA rax, T_dir_tok
@@ -2582,7 +2583,7 @@ FN _css_list
     mov rsi, [rax + DT_ALEN]
     test rdi, rdi
     jz 9f
-    call _blade_eval
+    call _view_blade_eval
     mov [rsp], rax
     mov [rsp + 8], rdx
     mov [rsp + 16], rcx
@@ -2590,7 +2591,7 @@ FN _css_list
     test r12, r12
     jz 1f
     LA rdi, l_style_open
-1:  call _echo_cstr
+1:  call _http_echo_cstr
     mov r13d, 1                         # first item
     cmp qword ptr [rsp], V_ARRAY
     jne 20f
@@ -2604,18 +2605,18 @@ FN _css_list
     mov rdx, [r14 + ENT_VAL + SLOT_B]
     cmp qword ptr [r14 + ENT_KEY + SLOT_T], V_INT
     jne 4f
-    call _val_to_str
+    call _core_val_to_str
     mov rdi, rax
     mov rsi, rdx
     jmp 5f
-4:  call _val_truthy
+4:  call _core_val_truthy
     test rax, rax
     jz 6f
     mov rdi, [r14 + ENT_KEY + SLOT_A]
     mov rsi, [r14 + ENT_KEY + SLOT_B]
 5:  mov rdx, r12
     mov rcx, r13
-    call _css_item
+    call _view_css_item
     xor r13d, r13d
 6:  add r14, ENT_SIZE
     dec r15
@@ -2628,20 +2629,20 @@ FN _css_list
     mov rdi, rax
     mov rsi, [rsp + 8]
     mov rdx, [rsp + 16]
-    call _val_to_str
+    call _core_val_to_str
     mov rdi, rax
     mov rsi, rdx
     mov rdx, r12
     mov rcx, r13
-    call _css_item
+    call _view_css_item
 8:  LA rdi, l_dquote
-    call _echo_cstr
+    call _http_echo_cstr
 9:  mov rax, rbx
     LEAVE
 
-# void _css_item(ptr, len, is_style, first) — " " between items; a style
+# void _view_css_item(ptr, len, is_style, first) — " " between items; a style
 # gets its trailing ';'s replaced by one
-FN _css_item
+FN _view_css_item
     ENTER
     mov rbx, rdi
     mov r12, rsi
@@ -2649,7 +2650,7 @@ FN _css_item
     test rcx, rcx
     jnz 1f
     LSTR rdi, " "
-    call _echo_cstr
+    call _http_echo_cstr
 1:  test r13, r13
     jz 3f
 2:  test r12, r12
@@ -2660,11 +2661,11 @@ FN _css_item
     jmp 2b
 3:  mov rdi, rbx
     mov rsi, r12
-    call _echo
+    call _http_echo
     test r13, r13
     jz 9f
     LSTR rdi, ";"
-    call _echo_cstr
+    call _http_echo_cstr
 9:  LEAVE
 
 # @json(x) — compiles to json_encode(parts...) after a plain explode(',')
@@ -2673,7 +2674,7 @@ FN _css_item
 # with commas ends up with flags 512, or none: default escaping).
 #   r12 end, r13/r14 args, rbx first comma, r15 bytes to copy,
 #   [rsp] buffer, [rsp+8] append ",512"?
-FN _bd_json
+FN _view_bd_json
     ENTER 16
     mov r12, rsi
     TLA rax, T_dir_tok
@@ -2684,24 +2685,24 @@ FN _bd_json
     mov rdi, r13
     mov rsi, r14
     mov edx, 44
-    call _mem_chr
+    call _core_mem_chr
     test rax, rax
     jns 5f
     mov rdi, r13                        # no comma
     mov rsi, r14
-    call _blade_eval
+    call _view_blade_eval
     cmp rax, -1
     je 9f
     mov rdi, rax
     mov rsi, rdx
     mov rdx, rcx
-    call _val_json
+    call _core_val_json
     mov rdi, rax
     mov rsi, rdx
-    call _json_hex
+    call _view_json_hex
     mov rdi, rax
     mov rsi, rdx
-    call _echo
+    call _http_echo
     jmp 9f
 5:  mov rbx, rax                        # first comma
     lea rdi, [r13 + rbx + 1]
@@ -2709,7 +2710,7 @@ FN _bd_json
     sub rsi, rbx
     dec rsi
     mov edx, 44
-    call _mem_chr
+    call _core_mem_chr
     mov qword ptr [rsp + 8], 0
     test rax, rax
     jns 6f
@@ -2721,56 +2722,56 @@ FN _bd_json
     mov rsi, r14
     sub rsi, r15
     mov edx, 44
-    call _mem_chr
+    call _core_mem_chr
     lea rcx, [r15 + rax]                # a 4th part is dropped
     mov rdx, r14
     test rax, rax
     cmovns rdx, rcx
     mov r15, rdx
 7:  lea rdi, [r15 + 20]
-    call _arena_alloc
+    call _core_arena_alloc
     test rax, rax
     jz 9f
     mov [rsp], rax
     mov rdi, rax
     LSTR rsi, "json_encode("
-    call _buf_cstr
+    call _core_buf_cstr
     mov rdi, rax
     mov rsi, r13
     mov rdx, r15
-    call _mem_copy
+    call _core_mem_copy
     cmp qword ptr [rsp + 8], 0
     je 71f
     mov rdi, rax
     LSTR rsi, ",512"
-    call _buf_cstr
+    call _core_buf_cstr
 71: mov rdi, rax
     LSTR rsi, ")"
-    call _buf_cstr
+    call _core_buf_cstr
     mov rdi, [rsp]
     mov rsi, rax
     sub rsi, rdi
-    call _blade_eval
+    call _view_blade_eval
     cmp rax, -1
     je 9f
     TOSTR
     mov rdi, rax
     mov rsi, rdx
-    call _echo
+    call _http_echo
 9:  mov rdi, r12
-    call _tok_next
+    call _view_tok_next
     LEAVE
 
-# (ptr, len) _json_hex(ptr, len) — JSON_HEX_TAG|APOS|AMP|QUOT applied to
+# (ptr, len) _view_json_hex(ptr, len) — JSON_HEX_TAG|APOS|AMP|QUOT applied to
 # json_encode output: < > ' & and \" become < > ' & "
-FN _json_hex
+FN _view_json_hex
     ENTER
     mov rbx, rdi
     mov r12, rsi
     lea rdi, [rsi + rsi * 2]
     add rdi, rdi
     inc rdi
-    call _arena_alloc
+    call _core_arena_alloc
     test rax, rax
     jz 9f
     mov r13, rax
@@ -2829,7 +2830,7 @@ FN _json_hex
     LEAVE
 
 # @php(expr) — evaluate, discard. @php ... @endphp — run the statements.
-FN _bd_php
+FN _view_bd_php
     ENTER
     mov rbx, rdi
     mov r12, rsi
@@ -2839,40 +2840,40 @@ FN _bd_php
     mov rsi, [rax + DT_ALEN]
     test rdi, rdi
     jz 2f
-    call _blade_eval
+    call _view_blade_eval
     mov rdi, r12
-    call _tok_next
+    call _view_tok_next
     LEAVE
 2:  mov rdi, r13
     mov rsi, r12
     sub rsi, r13
     LSTR rdx, "@endphp"
-    call _mem_find_cstr
+    call _core_mem_find_cstr
     test rax, rax
     js 8f
     mov r14, rax
     mov rdi, r13
     mov rsi, r14
-    call _blade_exec
+    call _view_blade_exec
     lea rdi, [r13 + r14 + 7]
     mov rsi, r12
-    call _skip_nl
+    call _view_skip_nl
     LEAVE
 8:  mov rdi, rbx                        # no @endphp: plain text
-    call _bd_literal
+    call _view_bd_literal
     LEAVE
 
-# cursor _bd_literal(at) — print the '@' as text
-FN _bd_literal
+# cursor _view_bd_literal(at) — print the '@' as text
+FN _view_bd_literal
     ENTER
     mov rbx, rdi
     mov esi, 1
-    call _echo
+    call _http_echo
     lea rax, [rbx + 1]
     LEAVE
 
 # @verbatim ... @endverbatim => the contents, raw
-FN _bd_verbatim
+FN _view_bd_verbatim
     ENTER
     mov rbx, rdi
     mov r12, rsi
@@ -2881,22 +2882,22 @@ FN _bd_verbatim
     mov rsi, r12
     sub rsi, r13
     LSTR rdx, "@endverbatim"
-    call _mem_find_cstr
+    call _core_mem_find_cstr
     test rax, rax
     js 8f
     mov r14, rax
     mov rdi, r13
     mov rsi, r14
-    call _echo
+    call _http_echo
     lea rax, [r13 + r14 + 12]
     LEAVE
 8:  mov rax, r12
     LEAVE
 
 # --- directive arguments ---------------------------------------------------
-# ARR* _dir_args() — the directive's (...) evaluated as a PHP argument list
+# ARR* _view_dir_args() — the directive's (...) evaluated as a PHP argument list
 # (the array literal "[args]"); 0 without arguments or on error
-FN _dir_args
+FN _view_dir_args
     ENTER
     TLA rax, T_dir_tok
     mov rbx, [rax + DT_ARGS]
@@ -2904,7 +2905,7 @@ FN _dir_args
     test rbx, rbx
     jz 8f
     lea rdi, [r12 + 2]
-    call _arena_alloc
+    call _core_arena_alloc
     test rax, rax
     jz 8f
     mov r13, rax
@@ -2912,11 +2913,11 @@ FN _dir_args
     lea rdi, [rax + 1]
     mov rsi, rbx
     mov rdx, r12
-    call _mem_copy
+    call _core_mem_copy
     mov byte ptr [rax], 93
     mov rdi, r13
     lea rsi, [r12 + 2]
-    call _blade_eval
+    call _view_blade_eval
     cmp rax, V_ARRAY
     jne 8f
     mov rax, rdx
@@ -2924,8 +2925,8 @@ FN _dir_args
 8:  xor eax, eax
     LEAVE
 
-# (t, a, b) _arg(ARR*, i) — argument i, V_NULL when missing
-FN _arg
+# (t, a, b) _view_arg(ARR*, i) — argument i, V_NULL when missing
+FN _view_arg
     test rdi, rdi
     jz 8f
     cmp rsi, [rdi + ARR_COUNT]
@@ -2941,21 +2942,21 @@ FN _arg
     xor ecx, ecx
     ret
 
-# (ptr, len) _arg_str(ARR*, i) — argument i as a string
-FN _arg_str
+# (ptr, len) _view_arg_str(ARR*, i) — argument i as a string
+FN _view_arg_str
     sub rsp, 8
-    call _arg
+    call _view_arg
     mov rdi, rax
     mov rsi, rdx
     mov rdx, rcx
-    call _val_to_str
+    call _core_val_to_str
     add rsp, 8
     ret
 
-# ARR* _arg_arr(ARR*, i) — argument i if it is an array, else 0
-FN _arg_arr
+# ARR* _view_arg_arr(ARR*, i) — argument i if it is an array, else 0
+FN _view_arg_arr
     sub rsp, 8
-    call _arg
+    call _view_arg
     add rsp, 8
     cmp rax, V_ARRAY
     mov rax, rdx
@@ -2963,40 +2964,40 @@ FN _arg_arr
     xor eax, eax
 1:  ret
 
-# void _echo_value_e(t, a, b) — e(): escaped unless Htmlable
-FN _echo_value_e
+# void _view_echo_value_e(t, a, b) — e(): escaped unless Htmlable
+FN _view_echo_value_e
     ENTER
     mov rbx, rdi
     mov r12, rsi
     mov r13, rdx
-    call _val_is_htmlable
+    call _view_val_is_htmlable
     mov r14, rax
     mov rdi, rbx
     mov rsi, r12
     mov rdx, r13
     test r14, r14
     jz 1f
-    call _val_to_str
+    call _core_val_to_str
     mov rdi, rax
     mov rsi, rdx
-    call _echo
+    call _http_echo
     LEAVE
-1:  call _val_to_str
+1:  call _core_val_to_str
     mov rdi, rax
     mov rsi, rdx
-    call _echo_e
+    call _http_echo_e
     LEAVE
 
-# cursor _skip_past_block(after, end) — an untaken block: past its closing
+# cursor _view_skip_past_block(after, end) — an untaken block: past its closing
 # directive and the newline after it
-FN _skip_past_block
+FN _view_skip_past_block
     ENTER
     mov r12, rsi
-    call _dir_skip_block
+    call _view_dir_skip_block
     test rax, rax
     jz 8f
     mov rdi, r12
-    call _tok_next
+    call _view_tok_next
     LEAVE
 8:  mov rax, r12
     LEAVE
@@ -3012,14 +3013,14 @@ FN _skip_past_block
 .macro DIR_END_NL
     mov rdi, rbx
     mov rsi, r12
-    call _skip_nl
+    call _view_skip_nl
     LEAVE
 .endm
 
 # --- layouts -------------------------------------------------------------------
 # @extends('layout') — compiles to nothing here (so the newline stays) and
 # to a footer that renders the layout once this view is done
-FN _bd_extends
+FN _view_bd_extends
     TLA rcx, T_dir_tok
     mov r8, [rcx + DT_ARGS]
     mov r9, [rcx + DT_ALEN]
@@ -3031,58 +3032,58 @@ FN _bd_extends
 1:  ret
 
 # @section('name') ... / @section('name', 'content')
-FN _bd_section
+FN _view_bd_section
     DIR_BEGIN 16
-    call _dir_args
+    call _view_dir_args
     test rax, rax
     jz 9f
     mov r13, rax
     mov rdi, rax
     xor esi, esi
-    call _arg_str
+    call _view_arg_str
     mov r14, rax
     mov r15, rdx
     cmp qword ptr [r13 + ARR_COUNT], 2
     jae 2f
     mov rdi, r14
     mov rsi, r15
-    call _cap_begin
+    call _view_cap_begin
     jmp 9f
 2:  TLDG rax, T_res_len                   # extendSection(name, e(content))
     mov [rsp], rax
     mov rdi, r13
     mov esi, 1
-    call _arg
+    call _view_arg
     mov rdi, rax
     mov rsi, rdx
     mov rdx, rcx
-    call _echo_value_e
+    call _view_echo_value_e
     mov rdi, [rsp]
-    call _capture_from
+    call _view_capture_from
     mov rcx, rdx
     mov rdx, rax
     mov rdi, r14
     mov rsi, r15
-    call _section_extend
+    call _view_section_extend
 9:  DIR_END_NL
 
 # @endsection / @stop
-FN _bd_endsection
+FN _view_bd_endsection
     DIR_BEGIN
-    call _cap_end
+    call _view_cap_end
     test rax, rax
     jz 9f
     mov rdi, rax
     mov rsi, rdx
     mov rdx, rcx
     mov rcx, r8
-    call _section_extend
+    call _view_section_extend
 9:  DIR_END_NL
 
 # @show — end the section and yield it at once
-FN _bd_show
+FN _view_bd_show
     DIR_BEGIN
-    call _cap_end
+    call _view_cap_end
     test rax, rax
     jz 9f
     mov r13, rax
@@ -3091,21 +3092,21 @@ FN _bd_show
     mov rsi, rdx
     mov rdx, rcx
     mov rcx, r8
-    call _section_extend
+    call _view_section_extend
     mov rdi, r13
     mov rsi, r14
-    call _section_yield
+    call _view_section_yield
     test rcx, rcx
     jz 9f
     mov rdi, rax
     mov rsi, rdx
-    call _echo
+    call _http_echo
 9:  DIR_END_NL
 
 # @append
-FN _bd_append
+FN _view_bd_append
     DIR_BEGIN
-    call _cap_end
+    call _view_cap_end
     test rax, rax
     jz 9f
     mov rdi, rax
@@ -3113,13 +3114,13 @@ FN _bd_append
     mov rdx, rcx
     mov rcx, r8
     mov r8d, 1
-    call _section_set
+    call _view_section_set
 9:  DIR_END_NL
 
 # @overwrite
-FN _bd_overwrite
+FN _view_bd_overwrite
     DIR_BEGIN
-    call _cap_end
+    call _view_cap_end
     test rax, rax
     jz 9f
     mov rdi, rax
@@ -3127,11 +3128,11 @@ FN _bd_overwrite
     mov rdx, rcx
     mov rcx, r8
     xor r8d, r8d
-    call _section_set
+    call _view_section_set
 9:  DIR_END_NL
 
 # @parent — the placeholder of the section being captured
-FN _bd_parent
+FN _view_bd_parent
     DIR_BEGIN
     TLDG rax, T_cap_top
     test rax, rax
@@ -3142,123 +3143,123 @@ FN _bd_parent
     add rcx, rax
     mov rdi, [rcx]
     mov rsi, [rcx + 8]
-    call _parent_placeholder
+    call _view_parent_placeholder
     mov rdi, rax
     mov rsi, rdx
-    call _echo
+    call _http_echo
 9:  DIR_END_NL
 
 # @yield('name') / @yield('name', 'default') — the default is escaped
-FN _bd_yield
+FN _view_bd_yield
     DIR_BEGIN
-    call _dir_args
+    call _view_dir_args
     test rax, rax
     jz 9f
     mov r13, rax
     mov rdi, rax
     xor esi, esi
-    call _arg_str
+    call _view_arg_str
     mov rdi, rax
     mov rsi, rdx
-    call _section_yield
+    call _view_section_yield
     test rcx, rcx
     jz 3f
     mov rdi, rax
     mov rsi, rdx
-    call _echo
+    call _http_echo
     jmp 9f
 3:  mov rdi, r13
     mov esi, 1
-    call _arg
+    call _view_arg
     mov rdi, rax
     mov rsi, rdx
     mov rdx, rcx
-    call _echo_value_e
+    call _view_echo_value_e
 9:  DIR_END_NL
 
 # @hasSection('name') / @sectionMissing('name') ... @endif:
 # ! empty(trim(yieldContent('name')))
-FN _bd_has_section
+FN _view_bd_has_section
     xor edx, edx
-    jmp _section_cond
-FN _bd_section_missing
+    jmp _view_section_cond
+FN _view_bd_section_missing
     mov edx, 1
-    jmp _section_cond
-FN _section_cond
+    jmp _view_section_cond
+FN _view_section_cond
     ENTER
     mov r12, rsi
     mov r13, rdx
-    call _dir_args
+    call _view_dir_args
     mov rdi, rax
     xor esi, esi
-    call _arg_str
+    call _view_arg_str
     mov rdi, rax
     mov rsi, rdx
-    call _section_yield
+    call _view_section_yield
     test rcx, rcx
     jnz 1f
     xor eax, eax
     xor edx, edx
 1:  mov rdi, rax
     mov rsi, rdx
-    call _trim
+    call _core_trim
     mov edi, V_STR
     mov rsi, rax
-    call _val_truthy
+    call _core_val_truthy
     xor rax, r13
     mov rdi, rax
     mov rsi, r12
-    call _if_tail
+    call _view_if_tail
     LEAVE
 
 # --- stacks --------------------------------------------------------------------
 # @push('stack') / @prepend('stack') ... ; @push('stack', 'content')
-FN _bd_push
+FN _view_bd_push
     xor edx, edx
-    jmp _push_open
-FN _bd_prepend
+    jmp _view_push_open
+FN _view_bd_prepend
     mov edx, 1
-    jmp _push_open
-FN _push_open
+    jmp _view_push_open
+FN _view_push_open
     DIR_BEGIN 16
     mov [rsp], rdx
-    call _dir_args
+    call _view_dir_args
     test rax, rax
     jz 9f
     mov r13, rax
     mov rdi, rax
     xor esi, esi
-    call _arg_str
+    call _view_arg_str
     mov r14, rax
     mov r15, rdx
     cmp qword ptr [r13 + ARR_COUNT], 2
     jae 2f
     mov rdi, r14
     mov rsi, r15
-    call _cap_begin
+    call _view_cap_begin
     jmp 9f
 2:  mov rdi, r13
     mov esi, 1
-    call _arg_str
+    call _view_arg_str
     mov rcx, rdx
     mov rdx, rax
     mov rdi, r14
     mov rsi, r15
     mov r8, [rsp]
-    call _stack_extend
+    call _view_stack_extend
 9:  DIR_END_NL
 
 # @endpush @endPushOnce @endPushIf / @endprepend @endPrependOnce
-FN _bd_endpush
+FN _view_bd_endpush
     xor edx, edx
-    jmp _push_close
-FN _bd_endprepend
+    jmp _view_push_close
+FN _view_bd_endprepend
     mov edx, 1
-    jmp _push_close
-FN _push_close
+    jmp _view_push_close
+FN _view_push_close
     DIR_BEGIN
     mov r13, rdx
-    call _cap_end
+    call _view_cap_end
     test rax, rax
     jz 9f
     mov rdi, rax
@@ -3266,99 +3267,99 @@ FN _push_close
     mov rdx, rcx
     mov rcx, r8
     mov r8, r13
-    call _stack_extend
+    call _view_stack_extend
 9:  DIR_END_NL
 
 # @pushOnce('stack') / @prependOnce('stack') / ('stack', 'id') — the closing
 # directive decides push or prepend, as in Blade
-FN _bd_push_once
+FN _view_bd_push_once
     DIR_BEGIN
     mov r13, rdi
-    call _dir_args
+    call _view_dir_args
     test rax, rax
     jz 9f
     mov r14, rax
     cmp qword ptr [r14 + ARR_COUNT], 2
     jae 1f
     mov rdi, r13
-    call _once_first_at
+    call _view_once_first_at
     jmp 2f
 1:  mov rdi, r14
     mov esi, 1
-    call _arg_str
+    call _view_arg_str
     mov rdi, rax
     mov rsi, rdx
-    call _once_first_id
+    call _view_once_first_id
 2:  test rax, rax
     jz 5f
     mov rdi, r14
     xor esi, esi
-    call _arg_str
+    call _view_arg_str
     mov rdi, rax
     mov rsi, rdx
-    call _cap_begin
+    call _view_cap_begin
 9:  DIR_END_NL
 5:  mov rdi, rbx
     mov rsi, r12
-    call _skip_past_block
+    call _view_skip_past_block
     LEAVE
 
 # @pushIf(cond, 'stack') ... @endPushIf
-FN _bd_push_if
+FN _view_bd_push_if
     DIR_BEGIN
-    call _dir_args
+    call _view_dir_args
     test rax, rax
     jz 5f
     mov r14, rax
     mov rdi, rax
     xor esi, esi
-    call _arg
+    call _view_arg
     mov rdi, rax
     mov rsi, rdx
     mov rdx, rcx
-    call _val_truthy
+    call _core_val_truthy
     test rax, rax
     jz 5f
     mov rdi, r14
     mov esi, 1
-    call _arg_str
+    call _view_arg_str
     mov rdi, rax
     mov rsi, rdx
-    call _cap_begin
+    call _view_cap_begin
     DIR_END_NL
 5:  mov rdi, rbx
     mov rsi, r12
-    call _skip_past_block
+    call _view_skip_past_block
     LEAVE
 
 # @stack('name') / @stack('name', 'default')
-FN _bd_stack
+FN _view_bd_stack
     DIR_BEGIN
-    call _dir_args
+    call _view_dir_args
     test rax, rax
     jz 9f
     mov r13, rax
     mov rdi, rax
     xor esi, esi
-    call _arg_str
+    call _view_arg_str
     mov rdi, rax
     mov rsi, rdx
-    call _stack_yield
+    call _view_stack_yield
     test rax, rax
     jnz 9f
     mov rdi, r13
     mov esi, 1
-    call _arg_str
+    call _view_arg_str
     mov rdi, rax
     mov rsi, rdx
-    call _echo
+    call _http_echo
 9:  DIR_END_NL
 
 # --- includes ------------------------------------------------------------------
-# bool _include(name_ptr, name_len, data_ARR, isolated) — render a view in a
+# bool _view_include(name_ptr, name_len, data_ARR, isolated) — render a view in a
 # frame of its own: our variables (or only the shared ones, when isolated)
 # plus the data array's string keys
-FN _include
+FN _view_include
     ENTER 32
     mov rbx, rdi
     mov r12, rsi
@@ -3371,31 +3372,31 @@ FN _include
     mov [rsp], rdx
     test r14, r14
     jz 1f
-    call _view_frame_push_isolated
+    call _lang_view_frame_push_isolated
     jmp 2f
-1:  call _view_frame_push
+1:  call _lang_view_frame_push
     mov rdx, -1
 2:  mov [rsp + 8], rax
     mov [rsp + 16], rdx
     mov rdi, r13
-    call _bind_data
+    call _view_bind_data
     mov rdi, r15
     mov rsi, [rsp]
-    call _render_file
+    call _view_render_file
     mov rdi, [rsp + 8]
     mov rsi, [rsp + 16]
     cmp rsi, -1
     je 3f
-    call _view_frame_pop_isolated
+    call _lang_view_frame_pop_isolated
     jmp 4f
-3:  call _view_frame_pop
+3:  call _lang_view_frame_pop
 4:  mov eax, 1
     LEAVE
 8:  xor eax, eax
     LEAVE
 
-# void _bind_data(ARR*) — each string key becomes a variable of this frame
-FN _bind_data
+# void _view_bind_data(ARR*) — each string key becomes a variable of this frame
+FN _view_bind_data
     ENTER
     test rdi, rdi
     jz 9f
@@ -3410,7 +3411,7 @@ FN _bind_data
     jne 1b
     mov rdi, [r13 + ENT_KEY + SLOT_A]
     mov rsi, [r13 + ENT_KEY + SLOT_B]
-    call _var_slot
+    call _lang_var_slot
     mov rcx, [r13 + ENT_VAL + SLOT_T]
     mov rdx, [r13 + ENT_VAL + SLOT_A]
     mov rsi, [r13 + ENT_VAL + SLOT_B]
@@ -3424,76 +3425,76 @@ FN _bind_data
 9:  LEAVE
 
 # @include('view', [data]) / @includeIf('view', [data])
-FN _bd_include
+FN _view_bd_include
     DIR_BEGIN
-    call _dir_args
+    call _view_dir_args
     test rax, rax
     jz 9f
     mov r13, rax
     mov rdi, rax
     xor esi, esi
-    call _arg_str
+    call _view_arg_str
     mov r14, rax
     mov r15, rdx
     mov rdi, r13
     mov esi, 1
-    call _arg_arr
+    call _view_arg_arr
     mov rdx, rax
     mov rdi, r14
     mov rsi, r15
     xor ecx, ecx
-    call _include
+    call _view_include
 9:  DIR_END_NL
 
 # @includeWhen(cond, 'view', [data]) / @includeUnless(cond, ...)
-FN _bd_include_when
+FN _view_bd_include_when
     xor edx, edx
-    jmp _include_cond
-FN _bd_include_unless
+    jmp _view_include_cond
+FN _view_bd_include_unless
     mov edx, 1
-    jmp _include_cond
-FN _include_cond
+    jmp _view_include_cond
+FN _view_include_cond
     DIR_BEGIN 16
     mov [rsp], rdx
-    call _dir_args
+    call _view_dir_args
     test rax, rax
     jz 9f
     mov r13, rax
     mov rdi, rax
     xor esi, esi
-    call _arg
+    call _view_arg
     mov rdi, rax
     mov rsi, rdx
     mov rdx, rcx
-    call _val_truthy
+    call _core_val_truthy
     xor rax, [rsp]
     test rax, rax
     jz 9f
     mov rdi, r13
     mov esi, 1
-    call _arg_str
+    call _view_arg_str
     mov r14, rax
     mov r15, rdx
     mov rdi, r13
     mov esi, 2
-    call _arg_arr
+    call _view_arg_arr
     mov rdx, rax
     mov rdi, r14
     mov rsi, r15
     xor ecx, ecx
-    call _include
+    call _view_include
 9:  DIR_END_NL
 
 # @includeFirst(['a', 'b'], [data]) — the first view that exists
-FN _bd_include_first
+FN _view_bd_include_first
     DIR_BEGIN 16
-    call _dir_args
+    call _view_dir_args
     test rax, rax
     jz 9f
     mov r13, rax
     mov rdi, rax
     xor esi, esi
-    call _arg_arr
+    call _view_arg_arr
     test rax, rax
     jz 9f
     mov r14, rax
@@ -3506,7 +3507,7 @@ FN _bd_include_first
     mov rdi, [rax + ENT_VAL + SLOT_T]
     mov rsi, [rax + ENT_VAL + SLOT_A]
     mov rdx, [rax + ENT_VAL + SLOT_B]
-    call _val_to_str
+    call _core_val_to_str
     mov [rsp], rax
     mov [rsp + 8], rdx
     mov rdi, rax
@@ -3516,36 +3517,36 @@ FN _bd_include_first
     jz 1b
     mov rdi, r13
     mov esi, 1
-    call _arg_arr
+    call _view_arg_arr
     mov rdx, rax
     mov rdi, [rsp]
     mov rsi, [rsp + 8]
     xor ecx, ecx
-    call _include
+    call _view_include
 9:  DIR_END_NL
 
 # @each('view', $items, 'item', 'empty') — renderEach(): every item alone
 # with $key and the item variable (plus shared data); 'empty' is a view, or
 # "raw|text"
-FN _bd_each
+FN _view_bd_each
     DIR_BEGIN 64
-    call _dir_args
+    call _view_dir_args
     test rax, rax
     jz 9f
     mov r13, rax
     mov rdi, rax
     xor esi, esi
-    call _arg_str
+    call _view_arg_str
     mov [rsp], rax                      # view
     mov [rsp + 8], rdx
     mov rdi, r13
     mov esi, 2
-    call _arg_str
+    call _view_arg_str
     mov [rsp + 16], rax                 # item variable
     mov [rsp + 24], rdx
     mov rdi, r13
     mov esi, 1
-    call _arg
+    call _view_arg
     mov r14, rax                        # collection: type, a
     mov r15, rdx
     xor eax, eax
@@ -3567,7 +3568,7 @@ FN _bd_each
     mov rax, [r15 + COLL_COUNT]
 32: cmp [rsp + 32], rax
     jae 9f
-    call _view_frame_push_isolated
+    call _lang_view_frame_push_isolated
     mov [rsp + 40], rax
     mov [rsp + 48], rdx
     mov rdi, r14
@@ -3575,7 +3576,7 @@ FN _bd_each
     mov rdx, [rsp + 32]
     mov rcx, [rsp + 16]
     mov r8, [rsp + 24]
-    call _each_bind
+    call _view_each_bind
     mov rdi, [rsp]
     mov rsi, [rsp + 8]
     call _view_load
@@ -3583,45 +3584,45 @@ FN _bd_each
     jz 4f
     mov rdi, rax
     mov rsi, rdx
-    call _render_file
+    call _view_render_file
 4:  mov rdi, [rsp + 40]
     mov rsi, [rsp + 48]
-    call _view_frame_pop_isolated
+    call _lang_view_frame_pop_isolated
     inc qword ptr [rsp + 32]
     jmp 3b
 6:  mov rdi, r13                        # no items: the empty view / raw text
     mov esi, 3
-    call _arg
+    call _view_arg
     test rax, rax                       # V_NULL: none given
     jz 9f
     mov rdi, rax
     mov rsi, rdx
     mov rdx, rcx
-    call _val_to_str
+    call _core_val_to_str
     mov [rsp], rax
     mov [rsp + 8], rdx
     mov rdi, rax
     mov rsi, rdx
     LSTR rdx, "raw|"
-    call _slice_starts_cstr
+    call _core_slice_starts_cstr
     test rax, rax
     jz 7f
     mov rdi, [rsp]
     add rdi, 4
     mov rsi, [rsp + 8]
     sub rsi, 4
-    call _echo
+    call _http_echo
     jmp 9f
 7:  mov rdi, [rsp]
     mov rsi, [rsp + 8]
     xor edx, edx
     mov ecx, 1
-    call _include
+    call _view_include
 9:  DIR_END_NL
 
-# void _each_bind(coll_t, coll_a, index, name_ptr, name_len) — $key and the
+# void _view_each_bind(coll_t, coll_a, index, name_ptr, name_len) — $key and the
 # item variable for @each
-FN _each_bind
+FN _view_each_bind
     ENTER 16
     mov rbx, rdi
     mov r12, rsi
@@ -3630,7 +3631,7 @@ FN _each_bind
     mov r15, r8
     LSTR rdi, "key"
     mov esi, 3
-    call _var_slot
+    call _lang_var_slot
     mov [rsp], rax
     cmp rbx, V_TABLE
     je 5f
@@ -3645,7 +3646,7 @@ FN _each_bind
     mov [rax + 16], rdx
     mov rdi, r14
     mov rsi, r15
-    call _var_slot
+    call _lang_var_slot
     mov rcx, [rsp + 8]
     mov rdx, [rcx + ENT_VAL]
     mov rsi, [rcx + ENT_VAL + 8]
@@ -3662,7 +3663,7 @@ FN _each_bind
     mov qword ptr [rax + 16], 0
     mov rdi, r14
     mov rsi, r15
-    call _var_slot
+    call _lang_var_slot
     mov rcx, [r12 + COLL_NFIELDS]
     imul rcx, r13
     shl rcx, 3
@@ -3682,9 +3683,9 @@ SECTION_TEXT
 # ---------------------------------------------------------------------------
 #  Whitespace, the way compiled Blade behaves
 # ---------------------------------------------------------------------------
-# ptr _skip_nl(ptr, end) — step over one "\n" or "\r\n". A statement directive
+# ptr _view_skip_nl(ptr, end) — step over one "\n" or "\r\n". A statement directive
 # compiles to <?php ... ?>, and PHP swallows the newline right after "?>".
-FN _skip_nl
+FN _view_skip_nl
     mov rax, rdi
     cmp rax, rsi
     jae 9f
@@ -3702,9 +3703,9 @@ FN _skip_nl
     add rax, 2
 9:  ret
 
-# void _response_ltrim_from(start) — ltrim() the body written since offset
+# void _view_response_ltrim_from(start) — ltrim() the body written since offset
 # `start` (" \t\n\r\0\x0B", PHP's default), as PhpEngine does to every view.
-FN _response_ltrim_from
+FN _view_response_ltrim_from
     mov r8, qword ptr fs:[T_res_len]
     TLDG r9, T_res_buf
     lea rsi, [r9 + rdi]                     # region start (write cursor)
@@ -3752,10 +3753,10 @@ FN _view_error_page
     mov r12, rsi
     mov rdi, rsp
     LSTR rsi, "errors."
-    call _buf_cstr
+    call _core_buf_cstr
     mov rdi, rax
     mov rsi, rbx
-    call _buf_uint
+    call _core_buf_uint
     mov byte ptr [rax], 0
     mov rsi, rax
     sub rsi, rsp
@@ -3767,6 +3768,6 @@ FN _view_error_page
     mov rsi, r12
     call _view_with_cstr
     mov rdi, rsp
-    call _view
+    call _view_make
     mov eax, 1
 9:  LEAVE

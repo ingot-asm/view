@@ -20,8 +20,9 @@
 #  scratch is at [rsp + k] above those (ENTER 32 + scratch size).
 # ============================================================================
 .include "ingot.inc"
+.include "view.inc"
 
-# _ctag — the tag found by _comp_tag_at
+# _ctag — the tag found by _view_comp_tag_at
 .equ TG_KIND,  0
 .equ TG_NAME,  8                    # after "x-" / "x:"
 .equ TG_NLEN,  16
@@ -37,7 +38,7 @@
 .equ TK_SLOT,       4               # <x-slot ...> / <x-slot:name ...>
 .equ TK_SLOT_CLOSE, 5               # </x-slot...>
 
-# a parsed attribute (_comp_parse_attrs)
+# a parsed attribute (_view_comp_parse_attrs)
 .equ AT_NAME, 0
 .equ AT_NLEN, 8
 .equ AT_KIND, 16
@@ -140,12 +141,12 @@ _cm_is_attrc:
 # ---------------------------------------------------------------------------
 #  Tag scanning
 # ---------------------------------------------------------------------------
-# kind _comp_tag_at(at, end) — the component tag starting at the '<' at `at`
+# kind _view_comp_tag_at(at, end) — the component tag starting at the '<' at `at`
 # (TK_*), described in _ctag; TK_NONE if there is none. Follows the regular
 # expressions of Illuminate\View\Compilers\ComponentTagCompiler.
 #   rbx at, r12 end, r13 cursor, r14 closing?, r15 name,
 #   L24 name len, L25 attrs start, L26 kind, L27 attrs end, r8 ws count
-FN _comp_tag_at
+FN _view_comp_tag_at
     ENTER 32
     mov rbx, rdi
     mov r12, rsi
@@ -196,7 +197,7 @@ FN _comp_tag_at
     mov rdi, r15
     mov rsi, rax
     LSTR rdx, "slot"
-    call _slice_starts_cstr
+    call _core_slice_starts_cstr
     test rax, rax
     jz 12f
 10: cmp r13, r12                    # </x-slot[^>]*>
@@ -271,19 +272,19 @@ FN _comp_tag_at
     mov rsi, r12
     sub rsi, r13
     LSTR rdx, "@class("
-    call _slice_starts_cstr
+    call _core_slice_starts_cstr
     test rax, rax
     jnz 27f
     mov rdi, r13
     mov rsi, r12
     sub rsi, r13
     LSTR rdx, "@style("
-    call _slice_starts_cstr
+    call _core_slice_starts_cstr
     test rax, rax
     jz 40f
 27: lea rdi, [r13 + 7]
     mov rsi, r12
-    call _find_close_paren
+    call _view_find_close_paren
     test rax, rax
     js 90f
     add r13, 8
@@ -295,14 +296,14 @@ FN _comp_tag_at
     mov rsi, r12
     sub rsi, r13
     LSTR rdx, "{{"
-    call _slice_starts_cstr
+    call _core_slice_starts_cstr
     test rax, rax
     jz 90f
     lea rdi, [r13 + 2]
     mov rsi, r12
     sub rsi, rdi
     LSTR rdx, "}}"
-    call _mem_find_cstr
+    call _core_mem_find_cstr
     test rax, rax
     js 90f
     add r13, 4
@@ -386,13 +387,13 @@ FN _comp_tag_at
 70: mov rdi, r15
     mov rsi, [rbp + L24]
     LSTR rdx, "slot"
-    call _slice_eq_cstr
+    call _core_slice_eq_cstr
     test rax, rax
     jnz 71f
     mov rdi, r15
     mov rsi, [rbp + L24]
     LSTR rdx, "slot:"
-    call _slice_starts_cstr
+    call _core_slice_starts_cstr
     test rax, rax
     jz 80f
 71: cmp qword ptr [rbp + L26], TK_SELF
@@ -416,10 +417,10 @@ FN _comp_tag_at
     mov eax, TK_NONE
     LEAVE
 
-# (at, after) _comp_find_close(body, end) — the closing tag matching an
+# (at, after) _view_comp_find_close(body, end) — the closing tag matching an
 # opening tag whose body starts at `body` (nested tags are paired up), or
 # (0, 0)
-FN _comp_find_close
+FN _view_comp_find_close
     ENTER
     mov rbx, rdi
     mov r12, rsi
@@ -432,7 +433,7 @@ FN _comp_find_close
     jmp 1b
 2:  mov rdi, rbx
     mov rsi, r12
-    call _comp_tag_at
+    call _view_comp_tag_at
     test rax, rax
     jz 3f
     TLA rcx, T_ctag
@@ -460,10 +461,10 @@ FN _comp_find_close
     xor edx, edx
     LEAVE
 
-# (list, count) _comp_parse_attrs(ptr, len) — the attributes of a tag
+# (list, count) _view_comp_parse_attrs(ptr, len) — the attributes of a tag
 # (getAttributesFromAttributeString)
 #   rbx cursor, r12 end, r13 list, r14 count, r15 entry, L24..L26 scratch
-FN _comp_parse_attrs
+FN _view_comp_parse_attrs
     ENTER 32
     mov rbx, rdi
     lea r12, [rdi + rsi]
@@ -471,7 +472,7 @@ FN _comp_parse_attrs
     shr rdi, 1
     add rdi, 2
     imul rdi, rdi, AT_SIZE
-    call _arena_alloc
+    call _core_arena_alloc
     mov r13, rax
     xor r14d, r14d                  # count
     test r13, r13
@@ -493,7 +494,7 @@ FN _comp_parse_attrs
     mov rsi, r12
     sub rsi, rbx
     LSTR rdx, "@class("
-    call _slice_starts_cstr
+    call _core_slice_starts_cstr
     mov qword ptr [rbp + L24], AK_CLASS
     test rax, rax
     jnz 3f
@@ -501,13 +502,13 @@ FN _comp_parse_attrs
     mov rsi, r12
     sub rsi, rbx
     LSTR rdx, "@style("
-    call _slice_starts_cstr
+    call _core_slice_starts_cstr
     mov qword ptr [rbp + L24], AK_STYLE
     test rax, rax
     jz 30f
 3:  lea rdi, [rbx + 7]
     mov rsi, r12
-    call _find_close_paren
+    call _view_find_close_paren
     test rax, rax
     js 99f
     lea rcx, [rbx + 7]
@@ -531,27 +532,27 @@ FN _comp_parse_attrs
     mov rsi, r12
     sub rsi, rbx
     LSTR rdx, "{{"
-    call _slice_starts_cstr
+    call _core_slice_starts_cstr
     test rax, rax
     jz 30f
     lea rdi, [rbx + 2]
     mov rsi, r12
     sub rsi, rdi
     LSTR rdx, "}}"
-    call _mem_find_cstr
+    call _core_mem_find_cstr
     test rax, rax
     js 99f
     lea rcx, [rbx + 2]              # inner
     lea rbx, [rcx + rax + 2]
     mov rdi, rcx
     mov rsi, rax
-    call _trim
+    call _core_trim
     mov [r15 + AT_VAL], rax
     mov [r15 + AT_VLEN], rdx
     mov rdi, rax
     mov rsi, rdx
     LSTR rdx, "$attributes"
-    call _slice_starts_cstr
+    call _core_slice_starts_cstr
     test rax, rax
     jz 1b
     LSTR rax, "attributes"
@@ -689,35 +690,35 @@ FN _comp_parse_attrs
 # ---------------------------------------------------------------------------
 #  Strings
 # ---------------------------------------------------------------------------
-# (ptr, len) _cm_escape(ptr, len) — e() into the arena
-FN _cm_escape
+# (ptr, len) _view_cm_escape(ptr, len) — e() into the arena
+FN _view_cm_escape
     ENTER
     TLDG rbx, T_res_len
-    call _echo_e
+    call _http_echo_e
     mov rdi, rbx
-    call _capture_from
+    call _view_capture_from
     LEAVE
 
-# (ptr, len) _cm_concat(p1, l1, p2, l2) — p1 . p2 in the arena
-FN _cm_concat
+# (ptr, len) _view_cm_concat(p1, l1, p2, l2) — p1 . p2 in the arena
+FN _view_cm_concat
     ENTER
     mov rbx, rdi
     mov r12, rsi
     mov r13, rdx
     mov r14, rcx
     lea rdi, [rsi + rcx + 1]
-    call _arena_alloc
+    call _core_arena_alloc
     test rax, rax
     jz 9f
     mov r15, rax
     mov rdi, rax
     mov rsi, rbx
     mov rdx, r12
-    call _mem_copy
+    call _core_mem_copy
     mov rdi, rax
     mov rsi, r13
     mov rdx, r14
-    call _mem_copy
+    call _core_mem_copy
     mov byte ptr [rax], 0
     mov rax, r15
     lea rdx, [r12 + r14]
@@ -726,13 +727,13 @@ FN _cm_concat
     mov rdx, r12
     LEAVE
 
-# (ptr, len) _cm_camel(ptr, len) — Str::camel(): "data-x" => "dataX"
-FN _cm_camel
+# (ptr, len) _view_cm_camel(ptr, len) — Str::camel(): "data-x" => "dataX"
+FN _view_cm_camel
     ENTER
     mov rbx, rdi
     mov r12, rsi
     lea rdi, [rsi + 1]
-    call _arena_alloc
+    call _core_arena_alloc
     test rax, rax
     jz 9f
     mov r13, rax
@@ -777,13 +778,13 @@ FN _cm_camel
     mov rdx, r12
     LEAVE
 
-# (ptr, len) _cm_kebab(ptr, len) — Str::kebab(): "fooBar" => "foo-bar"
-FN _cm_kebab
+# (ptr, len) _view_cm_kebab(ptr, len) — Str::kebab(): "fooBar" => "foo-bar"
+FN _view_cm_kebab
     ENTER
     mov rbx, rdi
     mov r12, rsi
     lea rdi, [rsi + rsi + 1]
-    call _arena_alloc
+    call _core_arena_alloc
     test rax, rax
     jz 9f
     mov r13, rax
@@ -812,10 +813,10 @@ FN _cm_kebab
     mov rdx, r12
     LEAVE
 
-# (ptr, len) _cm_static_value(ptr, len) — an attribute value with its
+# (ptr, len) _view_cm_static_value(ptr, len) — an attribute value with its
 # {{ }} / {!! !!} echoes evaluated (compileAttributeEchos)
 #   rbx cursor, r12 end, r13 len, r14 output start, r15 scan; L24/L25 echo
-FN _cm_static_value
+FN _view_cm_static_value
     ENTER 32
     mov rbx, rdi
     lea r12, [rdi + rsi]
@@ -823,13 +824,13 @@ FN _cm_static_value
     mov rdi, rbx                    # no echoes: the text itself
     mov rsi, r13
     LSTR rdx, "{{"
-    call _mem_find_cstr
+    call _core_mem_find_cstr
     test rax, rax
     jns 1f
     mov rdi, rbx
     mov rsi, r13
     LSTR rdx, "{!!"
-    call _mem_find_cstr
+    call _core_mem_find_cstr
     test rax, rax
     jns 1f
     mov rax, rbx
@@ -850,26 +851,26 @@ FN _cm_static_value
     mov rdi, rbx
     mov rsi, r15
     sub rsi, rbx
-    call _echo
+    call _http_echo
     mov rbx, r15
     jmp 2b
 5:  mov rdi, rbx
     mov rsi, r12
     sub rsi, rbx
     LSTR rdx, "{!!"
-    call _slice_starts_cstr
+    call _core_slice_starts_cstr
     test rax, rax
     jnz 6f
     mov rdi, rbx
     mov rsi, r12
     sub rsi, rbx
     LSTR rdx, "{{"
-    call _slice_starts_cstr
+    call _core_slice_starts_cstr
     test rax, rax
     jnz 7f
     mov rdi, rbx                    # a lone '{'
     mov esi, 1
-    call _echo
+    call _http_echo
     inc rbx
     jmp 2b
 6:  lea rax, [rbx + 3]              # {!! raw !!}
@@ -878,22 +879,22 @@ FN _cm_static_value
     mov rsi, r12
     sub rsi, rax
     LSTR rdx, "!!}"
-    call _mem_find_cstr
+    call _core_mem_find_cstr
     test rax, rax
     js 61f
     mov [rbp + L25], rax
     mov rdi, [rbp + L24]
     mov rsi, rax
-    call _blade_eval
+    call _view_blade_eval
     cmp rax, -1
     je 62f
     mov rdi, rax
     mov rsi, rdx
     mov rdx, rcx
-    call _val_to_str
+    call _core_val_to_str
     mov rdi, rax
     mov rsi, rdx
-    call _echo
+    call _http_echo
 62: mov rbx, [rbp + L24]
     add rbx, [rbp + L25]
     add rbx, 3
@@ -901,7 +902,7 @@ FN _cm_static_value
 61: mov rdi, rbx
     mov rsi, r12
     sub rsi, rbx
-    call _echo
+    call _http_echo
     jmp 8f
 7:  lea rax, [rbx + 2]              # {{ escaped }}
     mov [rbp + L24], rax
@@ -909,33 +910,33 @@ FN _cm_static_value
     mov rsi, r12
     sub rsi, rax
     LSTR rdx, "}}"
-    call _mem_find_cstr
+    call _core_mem_find_cstr
     test rax, rax
     js 61b
     mov [rbp + L25], rax
     mov rdi, [rbp + L24]
     mov rsi, rax
-    call _blade_eval
+    call _view_blade_eval
     cmp rax, -1
     je 72f
     mov rdi, rax
     mov rsi, rdx
     mov rdx, rcx
-    call _echo_value_e
+    call _view_echo_value_e
 72: mov rbx, [rbp + L24]
     add rbx, [rbp + L25]
     add rbx, 2
     jmp 2b
 8:  mov rdi, r14
-    call _capture_from
+    call _view_capture_from
     LEAVE
 
 # ---------------------------------------------------------------------------
 #  Values
 # ---------------------------------------------------------------------------
-# bool _val_is_htmlable(t, a, b) — echoed without escaping: HtmlString,
+# bool _view_val_is_htmlable(t, a, b) — echoed without escaping: HtmlString,
 # attribute bags, slots
-FN _val_is_htmlable
+FN _view_val_is_htmlable
     cmp rdi, V_HTML
     je 1f
     cmp rdi, V_OBJECT
@@ -949,9 +950,9 @@ FN _val_is_htmlable
 1:  mov eax, 1
     ret
 
-# (t, a, b) _cm_sanitize(t, a, b) — BladeCompiler::sanitizeComponentAttribute():
+# (t, a, b) _view_cm_sanitize(t, a, b) — BladeCompiler::sanitizeComponentAttribute():
 # strings are escaped, other Stringable objects become their HTML
-FN _cm_sanitize
+FN _view_cm_sanitize
     ENTER
     cmp rdi, V_STR
     je 1f
@@ -970,7 +971,7 @@ FN _cm_sanitize
     jmp 2f
 1:  mov rdi, rsi
     mov rsi, rdx
-    call _cm_escape
+    call _view_cm_escape
     mov rcx, rdx
     mov rdx, rax
 2:  mov eax, V_STR
@@ -980,8 +981,8 @@ FN _cm_sanitize
     mov rdx, rsi
     LEAVE
 
-# void _cm_store(slot, t, a, b) — assign a copy (arrays lose their owner)
-FN _cm_store
+# void _view_cm_store(slot, t, a, b) — assign a copy (arrays lose their owner)
+FN _view_cm_store
     mov [rdi], rsi
     mov [rdi + 8], rdx
     mov [rdi + 16], rcx
@@ -990,8 +991,8 @@ FN _cm_store
     mov qword ptr [rdx + ARR_OWNER], 0
 1:  ret
 
-# void _cm_set(ARR, key_ptr, key_len, t, a, b) — $arr['key'] = value
-FN _cm_set
+# void _view_cm_set(ARR, key_ptr, key_len, t, a, b) — $arr['key'] = value
+FN _view_cm_set
     ENTER
     mov rbx, rcx
     mov r12, r8
@@ -999,70 +1000,70 @@ FN _cm_set
     mov rcx, rdx
     mov rdx, rsi
     mov esi, V_STR
-    call _arr_slot
+    call _core_arr_slot
     mov rdi, rax
     mov rsi, rbx
     mov rdx, r12
     mov rcx, r13
-    call _cm_store
+    call _view_cm_store
     LEAVE
 
-# void _cm_set_entry(ARR, entry) — copy an entry (key and value) of another ARR
-FN _cm_set_entry
+# void _view_cm_set_entry(ARR, entry) — copy an entry (key and value) of another ARR
+FN _view_cm_set_entry
     ENTER
     mov rbx, rsi
     mov rsi, [rbx + ENT_KEY + SLOT_T]
     mov rdx, [rbx + ENT_KEY + SLOT_A]
     mov rcx, [rbx + ENT_KEY + SLOT_B]
-    call _arr_slot
+    call _core_arr_slot
     mov rdi, rax
     mov rsi, [rbx + ENT_VAL + SLOT_T]
     mov rdx, [rbx + ENT_VAL + SLOT_A]
     mov rcx, [rbx + ENT_VAL + SLOT_B]
-    call _cm_store
+    call _view_cm_store
     LEAVE
 
-# slot|0 _cm_find(ARR, key_ptr, key_len)
-FN _cm_find
+# slot|0 _view_cm_find(ARR, key_ptr, key_len)
+FN _view_cm_find
     mov rcx, rdx
     mov rdx, rsi
     mov esi, V_STR
-    jmp _arr_find
+    jmp _core_arr_find
 
-# bool _cm_key_is(entry, cstr) — the entry's key is that string
-FN _cm_key_is
+# bool _view_cm_key_is(entry, cstr) — the entry's key is that string
+FN _view_cm_key_is
     cmp qword ptr [rdi + ENT_KEY + SLOT_T], V_STR
     jne 8f
     mov rdx, rsi
     mov rsi, [rdi + ENT_KEY + SLOT_B]
     mov rdi, [rdi + ENT_KEY + SLOT_A]
-    jmp _slice_eq_cstr
+    jmp _core_slice_eq_cstr
 8:  xor eax, eax
     ret
 
-# (ptr, len) _cm_key_str(entry) — the entry's key as a string
-FN _cm_key_str
+# (ptr, len) _view_cm_key_str(entry) — the entry's key as a string
+FN _view_cm_key_str
     mov rsi, [rdi + ENT_KEY + SLOT_A]
     mov rdx, [rdi + ENT_KEY + SLOT_B]
     mov rdi, [rdi + ENT_KEY + SLOT_T]
-    jmp _val_to_str
+    jmp _core_val_to_str
 
-# void _cm_bind(name_ptr, name_len, t, a, b) — a variable in the current frame
-FN _cm_bind
+# void _view_cm_bind(name_ptr, name_len, t, a, b) — a variable in the current frame
+FN _view_cm_bind
     ENTER
     mov rbx, rdx
     mov r12, rcx
     mov r13, r8
-    call _var_slot
+    call _lang_var_slot
     mov rdi, rax
     mov rsi, rbx
     mov rdx, r12
     mov rcx, r13
-    call _cm_store
+    call _view_cm_store
     LEAVE
 
-# void _cm_bind_arr(ARR) — every entry as a variable (extract())
-FN _cm_bind_arr
+# void _view_cm_bind_arr(ARR) — every entry as a variable (extract())
+FN _view_cm_bind_arr
     ENTER
     mov rbx, rdi
     xor r12d, r12d
@@ -1072,20 +1073,20 @@ FN _cm_bind_arr
     jae 9f
     ENTRY r13, rbx, r12
     mov rdi, r13
-    call _cm_key_str
+    call _view_cm_key_str
     mov rdi, rax
     mov rsi, rdx
     mov rdx, [r13 + ENT_VAL + SLOT_T]
     mov rcx, [r13 + ENT_VAL + SLOT_A]
     mov r8, [r13 + ENT_VAL + SLOT_B]
-    call _cm_bind
+    call _view_cm_bind
     inc r12
     jmp 1b
 9:  LEAVE
 
-# (t, a, b) _cm_value(attr) — an attribute's value, evaluated in the
+# (t, a, b) _view_cm_value(attr) — an attribute's value, evaluated in the
 # current (parent) scope
-FN _cm_value
+FN _view_cm_value
     ENTER
     mov rbx, rdi
     mov rax, [rbx + AT_KIND]
@@ -1104,7 +1105,7 @@ FN _cm_value
     mov r13, rdi
     mov r14, rsi
     lea rdi, [r14 + 2]
-    call _arena_alloc
+    call _core_arena_alloc
     test rax, rax
     jz 8f
     mov r15, rax
@@ -1112,11 +1113,11 @@ FN _cm_value
     lea rdi, [rax + 1]
     mov rsi, r13
     mov rdx, r14
-    call _mem_copy
+    call _core_mem_copy
     mov byte ptr [rax], 93
     mov rdi, r15
     lea rsi, [r14 + 2]
-    call _blade_eval
+    call _view_blade_eval
     cmp rax, V_ARRAY
     jne 8f
     cmp qword ptr [rdx + ARR_COUNT], 0
@@ -1128,17 +1129,17 @@ FN _cm_value
     xor ecx, ecx
     cmp r12, AK_STYLE
     sete cl
-    call _cm_css
+    call _view_cm_css
     mov rcx, rdx
     mov rdx, rax
     mov eax, V_STR
     LEAVE
-1:  call _cm_static_value
+1:  call _view_cm_static_value
     mov rcx, rdx
     mov rdx, rax
     mov eax, V_STR
     LEAVE
-2:  call _blade_eval
+2:  call _view_blade_eval
     cmp rax, -1
     jne 9f
 8:  mov eax, V_NULL
@@ -1150,11 +1151,11 @@ FN _cm_value
     xor ecx, ecx
     LEAVE
 
-# (ptr, len) _cm_css(t, a, b, style) — Arr::toCssClasses() (style = 0) or
+# (ptr, len) _view_cm_css(t, a, b, style) — Arr::toCssClasses() (style = 0) or
 # Arr::toCssStyles() (style = 1) of a list or a single value
 #   rbx t, r12 a, r13 b, r14 style, r15 output start,
 #   L24 pieces written, L25 index, L26 entry, L27/L28 Lcss_piece's
-FN _cm_css
+FN _view_cm_css
     ENTER 32
     mov rbx, rdi
     mov r12, rsi
@@ -1171,7 +1172,7 @@ FN _cm_css
     mov rdi, rbx                    # Arr::wrap(value)
     mov rsi, r12
     mov rdx, r13
-    call _val_to_str
+    call _core_val_to_str
     mov rdi, rax
     mov rsi, rdx
     call Lcss_piece
@@ -1188,7 +1189,7 @@ FN _cm_css
     mov rdi, [rcx + ENT_VAL + SLOT_T]
     mov rsi, [rcx + ENT_VAL + SLOT_A]
     mov rdx, [rcx + ENT_VAL + SLOT_B]
-    call _val_to_str
+    call _core_val_to_str
     mov rdi, rax
     mov rsi, rdx
     call Lcss_piece
@@ -1196,20 +1197,20 @@ FN _cm_css
 3:  mov rdi, [rcx + ENT_VAL + SLOT_T]
     mov rsi, [rcx + ENT_VAL + SLOT_A]
     mov rdx, [rcx + ENT_VAL + SLOT_B]
-    call _val_truthy
+    call _core_val_truthy
     test rax, rax
     jz 2b
     mov rdi, [rbp + L26]
-    call _cm_key_str
+    call _view_cm_key_str
     mov rdi, rax
     mov rsi, rdx
     call Lcss_piece
     jmp 2b
 8:  mov rdi, r15
-    call _capture_from
+    call _view_capture_from
     LEAVE
 # write one piece (rdi, rsi): " " between pieces, ';' finished for styles.
-# Runs in _cm_css's frame: uses r14 (style), [rbp+L24] (count), L27/L28.
+# Runs in _view_cm_css's frame: uses r14 (style), [rbp+L24] (count), L27/L28.
 Lcss_piece:
     sub rsp, 8
     mov [rbp + L27], rdi
@@ -1218,11 +1219,11 @@ Lcss_piece:
     je 1f
     LSTR rdi, " "
     mov esi, 1
-    call _echo
+    call _http_echo
 1:  inc qword ptr [rbp + L24]
     mov rdi, [rbp + L27]
     mov rsi, [rbp + L28]
-    call _echo
+    call _http_echo
     test r14, r14
     jz 9f
     mov rax, [rbp + L28]
@@ -1233,18 +1234,18 @@ Lcss_piece:
     je 9f
 2:  LSTR rdi, ";"
     mov esi, 1
-    call _echo
+    call _http_echo
 9:  add rsp, 8
     ret
 
 # ---------------------------------------------------------------------------
 #  The attribute bag (OBJ_ATTRS) — Illuminate\View\ComponentAttributeBag
 # ---------------------------------------------------------------------------
-# (ptr, len) _attrs_to_str(ARR) — ' a="v" b="b"' (trimmed): false and null
+# (ptr, len) _view_attrs_to_str(ARR) — ' a="v" b="b"' (trimmed): false and null
 # are left out, true repeats the name, '"' becomes '\"'
 #   rbx ARR, r12 output start, r13 index, r14 entry, r15 value ptr,
 #   L24 value len, L25 position
-FN _attrs_to_str
+FN _view_attrs_to_str
     ENTER 32
     mov rbx, rdi
     TLDG r12, T_res_len
@@ -1265,19 +1266,19 @@ FN _attrs_to_str
     cmp qword ptr [r14 + ENT_VAL + SLOT_A], 0
     je 1b
     mov rdi, r14                    # true: the name, but "" for x-data / wire:*
-    call _cm_key_str
+    call _view_cm_key_str
     mov r15, rax
     mov [rbp + L24], rdx
     mov rdi, rax
     mov rsi, rdx
     LSTR rdx, "x-data"
-    call _slice_eq_cstr
+    call _core_slice_eq_cstr
     test rax, rax
     jnz 2f
     mov rdi, r15
     mov rsi, [rbp + L24]
     LSTR rdx, "wire:"
-    call _slice_starts_cstr
+    call _core_slice_starts_cstr
     test rax, rax
     jz 4f
 2:  mov qword ptr [rbp + L24], 0
@@ -1285,23 +1286,23 @@ FN _attrs_to_str
 3:  mov rdi, [r14 + ENT_VAL + SLOT_T]
     mov rsi, [r14 + ENT_VAL + SLOT_A]
     mov rdx, [r14 + ENT_VAL + SLOT_B]
-    call _val_to_str
+    call _core_val_to_str
     mov rdi, rax
     mov rsi, rdx
-    call _trim
+    call _core_trim
     mov r15, rax
     mov [rbp + L24], rdx
 4:  LSTR rdi, " "
     mov esi, 1
-    call _echo
+    call _http_echo
     mov rdi, r14
-    call _cm_key_str
+    call _view_cm_key_str
     mov rdi, rax
     mov rsi, rdx
-    call _echo
+    call _http_echo
     LSTR rdi, "=\""
     mov esi, 2
-    call _echo
+    call _http_echo
     mov qword ptr [rbp + L25], 0    # the value, '"' => '\"'
 5:  mov rax, [rbp + L25]
     cmp rax, [rbp + L24]
@@ -1310,31 +1311,31 @@ FN _attrs_to_str
     jne 6f
     LSTR rdi, "\\\""
     mov esi, 2
-    call _echo
+    call _http_echo
     inc qword ptr [rbp + L25]
     jmp 5b
 6:  lea rdi, [r15 + rax]
     mov esi, 1
-    call _echo
+    call _http_echo
     inc qword ptr [rbp + L25]
     jmp 5b
 7:  LSTR rdi, "\""
     mov esi, 1
-    call _echo
+    call _http_echo
     jmp 1b
 8:  mov rdi, r12
-    call _capture_from
+    call _view_capture_from
     mov rdi, rax
     mov rsi, rdx
-    call _trim
+    call _core_trim
     LEAVE
 
-# (ptr, len) _comp_obj_to_str(t, a, b) — string form of the component objects
-FN _comp_obj_to_str
+# (ptr, len) _view_comp_obj_to_str(t, a, b) — string form of the component objects
+FN _view_comp_obj_to_str
     cmp rsi, OBJ_ATTRS
     jne 1f
     mov rdi, rdx
-    jmp _attrs_to_str
+    jmp _view_attrs_to_str
 1:  cmp rsi, OBJ_SLOT
     jne 2f
     mov rax, [rdx + CSLOT_PTR]
@@ -1345,7 +1346,7 @@ FN _comp_obj_to_str
     mov rdi, [rdx + SLOT_T]
     mov rsi, [rdx + SLOT_A]
     mov rdx, [rdx + SLOT_B]
-    jmp _val_to_str
+    jmp _core_val_to_str
 3:  LSTR rax, ""
     xor edx, edx
     ret
@@ -1373,8 +1374,8 @@ _cm_should_escape:
 8:  xor eax, eax
     ret
 
-# (t, a, b) _cm_escape_value(t, a, b, escape) — e($value) when it should be
-FN _cm_escape_value
+# (t, a, b) _view_cm_escape_value(t, a, b, escape) — e($value) when it should be
+FN _view_cm_escape_value
     ENTER
     mov rbx, rdi
     mov r12, rsi
@@ -1385,10 +1386,10 @@ FN _cm_escape_value
     mov rdi, rbx
     mov rsi, r12
     mov rdx, r13
-    call _val_to_str
+    call _core_val_to_str
     mov rdi, rax
     mov rsi, rdx
-    call _cm_escape
+    call _view_cm_escape
     mov rcx, rdx
     mov rdx, rax
     mov eax, V_STR
@@ -1398,9 +1399,9 @@ FN _cm_escape_value
     mov rcx, r13
     LEAVE
 
-# (t, a, b) _cm_resolve_default(slot, escape) — a merge default: an
+# (t, a, b) _view_cm_resolve_default(slot, escape) — a merge default: an
 # AppendableAttributeValue's inner value, escaped
-FN _cm_resolve_default
+FN _view_cm_resolve_default
     ENTER
     mov rbx, rsi
     mov rax, [rdi + SLOT_T]
@@ -1414,7 +1415,7 @@ FN _cm_resolve_default
     mov rsi, [rcx + SLOT_A]
     mov rdx, [rcx + SLOT_B]
     mov rcx, rbx
-    call _cm_escape_value
+    call _view_cm_escape_value
 1:  LEAVE
 
 # bool _cm_is_append(slot)
@@ -1426,25 +1427,25 @@ _cm_is_append:
     sete al
 1:  ret
 
-# ARR _attrs_merge(bag, defaults|0, escape) — ComponentAttributeBag::merge():
+# ARR _view_attrs_merge(bag, defaults|0, escape) — ComponentAttributeBag::merge():
 # "class" and "style" (and prepends() defaults) are joined with the
 # defaults, everything else overrides them
 #   rbx bag, r12 defaults, r13 escape, r14 escaped defaults, r15 index,
 #   L24 entry, L25 style?, L26/L27 default string, L28 default kept?
 #   [rsp]: 0 appendables, 8 others, 16..32 value, 40/48 string, 56 kept?
-FN _attrs_merge
+FN _view_attrs_merge
     ENTER 96
     mov rbx, rdi
     mov r12, rsi
     mov r13, rdx
     mov edi, 8
-    call _arr_new
+    call _core_arr_new
     mov r14, rax                    # escaped defaults
     mov edi, 8
-    call _arr_new
+    call _core_arr_new
     mov [rsp + 0], rax              # appendable attributes
     mov edi, 8
-    call _arr_new
+    call _core_arr_new
     mov [rsp + 8], rax              # the others
     xor r15d, r15d
     test r12, r12
@@ -1463,7 +1464,7 @@ FN _attrs_merge
     mov rsi, [rax + ENT_VAL + SLOT_A]
     mov rdx, [rax + ENT_VAL + SLOT_B]
     mov rcx, r13
-    call _cm_escape_value
+    call _view_cm_escape_value
     mov [rsp + 16], rax
     mov [rsp + 24], rdx
     mov [rsp + 32], rcx
@@ -1472,16 +1473,16 @@ FN _attrs_merge
     mov rsi, [rax + ENT_KEY + SLOT_T]
     mov rdx, [rax + ENT_KEY + SLOT_A]
     mov rcx, [rax + ENT_KEY + SLOT_B]
-    call _arr_slot
+    call _core_arr_slot
     mov rdi, rax
     mov rsi, [rsp + 16]
     mov rdx, [rsp + 24]
     mov rcx, [rsp + 32]
-    call _cm_store
+    call _view_cm_store
     jmp 1b
 2:  mov rdi, r14
     mov rsi, [rbp + L24]
-    call _cm_set_entry
+    call _view_cm_set_entry
     jmp 1b
 5:  xor r15d, r15d                  # partition the bag
 6:  test rbx, rbx
@@ -1493,13 +1494,13 @@ FN _attrs_merge
     inc r15
     mov rdi, rax
     LSTR rsi, "class"
-    call _cm_key_is
+    call _view_cm_key_is
     mov qword ptr [rbp + L25], 0    # style?
     test rax, rax
     jnz 8f
     mov rdi, [rbp + L24]
     LSTR rsi, "style"
-    call _cm_key_is
+    call _view_cm_key_is
     mov qword ptr [rbp + L25], 1
     test rax, rax
     jnz 8f
@@ -1509,7 +1510,7 @@ FN _attrs_merge
     mov rsi, [rax + ENT_KEY + SLOT_T]
     mov rdx, [rax + ENT_KEY + SLOT_A]
     mov rcx, [rax + ENT_KEY + SLOT_B]
-    call _arr_find
+    call _core_arr_find
     test rax, rax
     jz 7f
     mov rdi, rax
@@ -1518,7 +1519,7 @@ FN _attrs_merge
     jnz 8f
 7:  mov rdi, [rsp + 8]              # not appendable
     mov rsi, [rbp + L24]
-    call _cm_set_entry
+    call _view_cm_set_entry
     jmp 6b
 8:  # appendable: implode(' ', array_unique(array_filter([default, value])))
     mov rax, [rbp + L24]
@@ -1526,7 +1527,7 @@ FN _attrs_merge
     mov rsi, [rax + ENT_KEY + SLOT_T]
     mov rdx, [rax + ENT_KEY + SLOT_A]
     mov rcx, [rax + ENT_KEY + SLOT_B]
-    call _arr_find
+    call _core_arr_find
     mov qword ptr [rbp + L26], 0    # default (ptr, len) in L26/L27
     mov qword ptr [rbp + L27], 0
     mov qword ptr [rbp + L28], 0    # default kept?
@@ -1534,19 +1535,19 @@ FN _attrs_merge
     jz 10f
     mov rdi, rax
     mov rsi, r13
-    call _cm_resolve_default
+    call _view_cm_resolve_default
     mov [rsp + 16], rax
     mov [rsp + 24], rdx
     mov [rsp + 32], rcx
     mov rdi, rax
     mov rsi, rdx
     mov rdx, rcx
-    call _val_truthy
+    call _core_val_truthy
     mov [rbp + L28], rax
     mov rdi, [rsp + 16]
     mov rsi, [rsp + 24]
     mov rdx, [rsp + 32]
-    call _val_to_str
+    call _core_val_to_str
     mov [rbp + L26], rax
     mov [rbp + L27], rdx
     cmp qword ptr [rsp + 16], V_STR # a string default gets its ';'
@@ -1567,7 +1568,7 @@ FN _attrs_merge
     mov [rsp + 16], rdi
     mov [rsp + 24], rsi
     mov [rsp + 32], rdx
-    call _val_to_str
+    call _core_val_to_str
     mov [rsp + 40], rax
     mov [rsp + 48], rdx
     cmp qword ptr [rbp + L25], 0
@@ -1582,7 +1583,7 @@ FN _attrs_merge
 11: mov rdi, [rsp + 16]
     mov rsi, [rsp + 24]
     mov rdx, [rsp + 32]
-    call _val_truthy
+    call _core_val_truthy
     mov [rsp + 56], rax             # value kept?
 12: TLDG rax, T_res_len
     mov [rsp + 16], rax             # build the joined string
@@ -1590,7 +1591,7 @@ FN _attrs_merge
     je 13f
     mov rdi, [rbp + L26]
     mov rsi, [rbp + L27]
-    call _echo
+    call _http_echo
 13: cmp qword ptr [rsp + 56], 0
     je 15f
     cmp qword ptr [rbp + L28], 0
@@ -1600,17 +1601,17 @@ FN _attrs_merge
     jne 131f
     mov rdi, [rbp + L26]
     mov rsi, [rsp + 40]
-    call _mem_eq
+    call _core_mem_eq
     test rax, rax
     jnz 15f
 131: LSTR rdi, " "
     mov esi, 1
-    call _echo
+    call _http_echo
 14: mov rdi, [rsp + 40]
     mov rsi, [rsp + 48]
-    call _echo
+    call _http_echo
 15: mov rdi, [rsp + 16]
-    call _capture_from
+    call _view_capture_from
     mov [rsp + 40], rax
     mov [rsp + 48], rdx
     mov rax, [rbp + L24]
@@ -1618,15 +1619,15 @@ FN _attrs_merge
     mov rsi, [rax + ENT_KEY + SLOT_T]
     mov rdx, [rax + ENT_KEY + SLOT_A]
     mov rcx, [rax + ENT_KEY + SLOT_B]
-    call _arr_slot
+    call _core_arr_slot
     mov rdi, rax
     mov esi, V_STR
     mov rdx, [rsp + 40]
     mov rcx, [rsp + 48]
-    call _cm_store
+    call _view_cm_store
     jmp 6b
 20: mov edi, 8                      # array_merge(defaults, appendables + others)
-    call _arr_new
+    call _core_arr_new
     mov [rbp + L26], rax
     xor r15d, r15d
 21: cmp r15, [r14 + ARR_COUNT]
@@ -1636,7 +1637,7 @@ FN _attrs_merge
     inc r15
     lea rdi, [rax + ENT_VAL]
     mov rsi, r13
-    call _cm_resolve_default
+    call _view_cm_resolve_default
     mov [rsp + 16], rax
     mov [rsp + 24], rdx
     mov [rsp + 32], rcx
@@ -1645,12 +1646,12 @@ FN _attrs_merge
     mov rsi, [rax + ENT_KEY + SLOT_T]
     mov rdx, [rax + ENT_KEY + SLOT_A]
     mov rcx, [rax + ENT_KEY + SLOT_B]
-    call _arr_slot
+    call _core_arr_slot
     mov rdi, rax
     mov rsi, [rsp + 16]
     mov rdx, [rsp + 24]
     mov rcx, [rsp + 32]
-    call _cm_store
+    call _view_cm_store
     jmp 21b
 23: mov rdi, [rsp + 0]
     mov rsi, [rbp + L26]
@@ -1672,7 +1673,7 @@ Lmerge_finish:
     ret
 1:  LSTR rdx, ";"
     mov ecx, 1
-    jmp _cm_concat
+    jmp _view_cm_concat
 
 # copy every entry of ARR rdi into ARR rsi
 Lmerge_into:
@@ -1686,13 +1687,13 @@ Lmerge_into:
     inc r13
     mov rdi, r12
     mov rsi, r14
-    call _cm_set_entry
+    call _view_cm_set_entry
     jmp 1b
 9:  LEAVE
 
-# ARR _cm_keys_of(argv, argc) — the keys argument: an array's values, or
+# ARR _view_cm_keys_of(argv, argc) — the keys argument: an array's values, or
 # the arguments themselves (Arr::wrap / func_get_args)
-FN _cm_keys_of
+FN _view_cm_keys_of
     ENTER
     mov rbx, rdi
     mov r12, rsi
@@ -1703,32 +1704,32 @@ FN _cm_keys_of
     mov rax, [rbx + SLOT_A]
     LEAVE
 5:  mov edi, 8
-    call _arr_new
+    call _core_arr_new
     mov r13, rax
     xor r14d, r14d
 6:  cmp r14, r12
     jae 8f
     mov rdi, r13
-    call _arr_push
+    call _core_arr_push
     imul rcx, r14, SLOT_SIZE
     add rcx, rbx
     mov rdi, rax
     mov rsi, [rcx + SLOT_T]
     mov rdx, [rcx + SLOT_A]
     mov rcx, [rcx + SLOT_B]
-    call _cm_store
+    call _view_cm_store
     inc r14
     jmp 6b
 8:  mov rax, r13
     LEAVE
 
-# bool _cm_in_values(ARR, entry) — the entry's key equals one of the ARR's
+# bool _view_cm_in_values(ARR, entry) — the entry's key equals one of the ARR's
 # values (as strings)
-FN _cm_in_values
+FN _view_cm_in_values
     ENTER
     mov rbx, rdi
     mov rdi, rsi
-    call _cm_key_str
+    call _view_cm_key_str
     mov r12, rax
     mov r13, rdx
     xor r14d, r14d
@@ -1739,13 +1740,13 @@ FN _cm_in_values
     mov rdi, [r15 + ENT_VAL + SLOT_T]
     mov rsi, [r15 + ENT_VAL + SLOT_A]
     mov rdx, [r15 + ENT_VAL + SLOT_B]
-    call _val_to_str
+    call _core_val_to_str
     cmp rdx, r13
     jne 1b
     mov rdi, rax
     mov rsi, r12
     mov rdx, r13
-    call _mem_eq
+    call _core_mem_eq
     test rax, rax
     jz 1b
     mov eax, 1
@@ -1753,12 +1754,12 @@ FN _cm_in_values
 8:  xor eax, eax
     LEAVE
 
-# bool _cm_starts_any(ARR needles, entry) — Str::startsWith(key, needles)
-FN _cm_starts_any
+# bool _view_cm_starts_any(ARR needles, entry) — Str::startsWith(key, needles)
+FN _view_cm_starts_any
     ENTER
     mov rbx, rdi
     mov rdi, rsi
-    call _cm_key_str
+    call _view_cm_key_str
     mov r12, rax
     mov r13, rdx
     xor r14d, r14d
@@ -1769,14 +1770,14 @@ FN _cm_starts_any
     mov rdi, [r15 + ENT_VAL + SLOT_T]
     mov rsi, [r15 + ENT_VAL + SLOT_A]
     mov rdx, [r15 + ENT_VAL + SLOT_B]
-    call _val_to_str
+    call _core_val_to_str
     test rdx, rdx                   # "" never matches
     jz 1b
     cmp rdx, r13
     ja 1b
     mov rsi, rax
     mov rdi, r12
-    call _mem_eq
+    call _core_mem_eq
     test rax, rax
     jz 1b
     mov eax, 1
@@ -1784,18 +1785,18 @@ FN _cm_starts_any
 8:  xor eax, eax
     LEAVE
 
-# (t, a, b) _cm_filter(recv, argv, argc, mode) — a new bag with the entries
+# (t, a, b) _view_cm_filter(recv, argv, argc, mode) — a new bag with the entries
 # that pass: 0 only(keys), 1 except(keys), 2 whereStartsWith, 3 whereDoesntStartWith
-FN _cm_filter
+FN _view_cm_filter
     ENTER 32
     mov rbx, [rdi + SLOT_B]         # bag
     mov r12, rcx
     mov rdi, rsi
     mov rsi, rdx
-    call _cm_keys_of
+    call _view_cm_keys_of
     mov r13, rax
     mov edi, 8
-    call _arr_new
+    call _core_arr_new
     mov r14, rax
     xor r15d, r15d
 1:  cmp r15, [rbx + ARR_COUNT]
@@ -1807,9 +1808,9 @@ FN _cm_filter
     mov rsi, rax
     cmp r12, 2
     jae 2f
-    call _cm_in_values
+    call _view_cm_in_values
     jmp 3f
-2:  call _cm_starts_any
+2:  call _view_cm_starts_any
 3:  mov rcx, r12                    # modes 1 and 3 negate
     and ecx, 1
     xor rax, rcx
@@ -1817,27 +1818,27 @@ FN _cm_filter
     jz 1b
     mov rdi, r14
     mov rsi, [rbp + L24]
-    call _cm_set_entry
+    call _view_cm_set_entry
     jmp 1b
 8:  BAG_RESULT r14
     LEAVE
 
 # --- methods: (t, a, b) handler(recv_slot, argv, argc) -----------------------
-FN _am_only
+FN _view_am_only
     xor ecx, ecx
-    jmp _cm_filter
-FN _am_except
+    jmp _view_cm_filter
+FN _view_am_except
     mov ecx, 1
-    jmp _cm_filter
-FN _am_where_starts_with
+    jmp _view_cm_filter
+FN _view_am_where_starts_with
     mov ecx, 2
-    jmp _cm_filter
-FN _am_where_doesnt_start_with
+    jmp _view_cm_filter
+FN _view_am_where_doesnt_start_with
     mov ecx, 3
-    jmp _cm_filter
+    jmp _view_cm_filter
 
 # $attributes->merge(array $defaults = [], $escape = true)
-FN _am_merge
+FN _view_am_merge
     ENTER
     mov rbx, [rdi + SLOT_B]
     xor r12d, r12d                  # defaults
@@ -1852,20 +1853,20 @@ FN _am_merge
     mov rdi, [rsi + SLOT_SIZE + SLOT_T]
     mov rdx, [rsi + SLOT_SIZE + SLOT_B]
     mov rsi, [rsi + SLOT_SIZE + SLOT_A]
-    call _val_truthy
+    call _core_val_truthy
     mov r13, rax
 2:  mov rdi, rbx
     mov rsi, r12
     mov rdx, r13
-    call _attrs_merge
+    call _view_attrs_merge
     BAG_RESULT rax
     LEAVE
 
 # $attributes->class($list) / ->style($list): merge([name => css])
-FN _am_class
+FN _view_am_class
     xor ecx, ecx
     jmp Lam_css
-FN _am_style
+FN _view_am_style
     mov ecx, 1
 Lam_css:
     ENTER
@@ -1882,11 +1883,11 @@ Lam_css:
 1:  mov rsi, r8
     mov rdx, r9
     mov rcx, r12
-    call _cm_css
+    call _view_cm_css
     mov r13, rax
     mov r14, rdx
     mov edi, 1
-    call _arr_new
+    call _core_arr_new
     mov r15, rax
     mov rdi, rax
     mov ecx, V_STR
@@ -1897,19 +1898,19 @@ Lam_css:
     jz 2f
     LSTR rsi, "style"
 2:  mov edx, 5
-    call _cm_set
+    call _view_cm_set
     mov rdi, rbx
     mov rsi, r15
     mov edx, 1
-    call _attrs_merge
+    call _view_attrs_merge
     BAG_RESULT rax
     LEAVE
 
 # $attributes->has(...$keys) / ->hasAny(...$keys)
-FN _am_has
+FN _view_am_has
     xor ecx, ecx
     jmp Lam_has
-FN _am_has_any
+FN _view_am_has_any
     mov ecx, 1
 Lam_has:
     ENTER
@@ -1917,7 +1918,7 @@ Lam_has:
     mov r12, rcx
     mov rdi, rsi
     mov rsi, rdx
-    call _cm_keys_of
+    call _view_cm_keys_of
     mov r13, rax
     xor r14d, r14d
 1:  cmp r14, [r13 + ARR_COUNT]
@@ -1928,7 +1929,7 @@ Lam_has:
     mov rsi, [r15 + ENT_VAL + SLOT_T]
     mov rdx, [r15 + ENT_VAL + SLOT_A]
     mov rcx, [r15 + ENT_VAL + SLOT_B]
-    call _arr_find
+    call _core_arr_find
     xor ecx, ecx
     test rax, rax
     setne cl
@@ -1944,7 +1945,7 @@ Lam_has:
     LEAVE
 
 # $attributes->get($key, $default = null)
-FN _am_get
+FN _view_am_get
     ENTER
     mov rbx, [rdi + SLOT_B]
     mov r12, rsi
@@ -1955,7 +1956,7 @@ FN _am_get
     mov rsi, [r12 + SLOT_T]
     mov rdx, [r12 + SLOT_A]
     mov rcx, [r12 + SLOT_B]
-    call _arr_find
+    call _core_arr_find
     test rax, rax
     jz 7f
     cmp qword ptr [rax + SLOT_T], V_NULL # ?? : null counts as missing
@@ -1976,7 +1977,7 @@ FN _am_get
     LEAVE
 
 # $attributes->first($default = null)
-FN _am_first
+FN _view_am_first
     mov rax, [rdi + SLOT_B]
     cmp qword ptr [rax + ARR_COUNT], 0
     je 1f
@@ -1997,12 +1998,12 @@ FN _am_first
     ret
 
 # $attributes->prepends($value) — an AppendableAttributeValue
-FN _am_prepends
+FN _view_am_prepends
     ENTER
     mov rbx, rsi
     mov r12, rdx
     mov edi, SLOT_SIZE
-    call _arena_alloc
+    call _core_arena_alloc
     test rax, rax
     jz 8f
     mov r13, rax
@@ -2015,7 +2016,7 @@ FN _am_prepends
     mov rsi, [rbx + SLOT_T]
     mov rdx, [rbx + SLOT_A]
     mov rcx, [rbx + SLOT_B]
-    call _cm_store
+    call _view_cm_store
 1:  mov eax, V_OBJECT
     mov edx, OBJ_APPEND
     mov rcx, r13
@@ -2026,16 +2027,16 @@ FN _am_prepends
     LEAVE
 
 # $attributes->isEmpty() / ->isNotEmpty(): trim((string) $this) === ''
-FN _am_is_empty
+FN _view_am_is_empty
     mov ecx, 1
     jmp Lam_empty
-FN _am_is_not_empty
+FN _view_am_is_not_empty
     xor ecx, ecx
 Lam_empty:
     ENTER
     mov rbx, rcx
     mov rdi, [rdi + SLOT_B]
-    call _attrs_to_str
+    call _view_attrs_to_str
     xor eax, eax
     test rdx, rdx
     sete al
@@ -2047,20 +2048,20 @@ Lam_empty:
     LEAVE
 
 # $attributes->toHtml() — the string form, as a plain string
-FN _am_to_html
+FN _view_am_to_html
     ENTER
     mov rdi, [rdi + SLOT_B]
-    call _attrs_to_str
+    call _view_attrs_to_str
     mov rcx, rdx
     mov rdx, rax
     mov eax, V_STR
     LEAVE
 
 # $attributes->all() / ->getAttributes() — the array
-FN _am_all
+FN _view_am_all
     ENTER
     mov rdi, [rdi + SLOT_B]
-    call _arr_clone
+    call _core_arr_clone
     mov rdx, rax
     mov eax, V_ARRAY
     xor ecx, ecx
@@ -2068,13 +2069,13 @@ FN _am_all
 
 # --- slots (OBJ_SLOT) -----------------------------------------------------------
 # $slot->isEmpty() / ->isNotEmpty() / ->toHtml()
-FN _sm_is_empty
+FN _view_sm_is_empty
     mov rax, [rdi + SLOT_B]
     xor edx, edx
     cmp qword ptr [rax + CSLOT_LEN], 0
     sete dl
     jmp 1f
-FN _sm_is_not_empty
+FN _view_sm_is_not_empty
     mov rax, [rdi + SLOT_B]
     xor edx, edx
     cmp qword ptr [rax + CSLOT_LEN], 0
@@ -2082,7 +2083,7 @@ FN _sm_is_not_empty
 1:  mov eax, V_BOOL
     xor ecx, ecx
     ret
-FN _sm_to_html
+FN _view_sm_to_html
     mov rax, [rdi + SLOT_B]
     mov rdx, [rax + CSLOT_PTR]
     mov rcx, [rax + CSLOT_LEN]
@@ -2090,7 +2091,7 @@ FN _sm_to_html
     ret
 
 # $slot->attributes — property getter (instance = CSLOT*)
-FN _sp_attributes
+FN _view_sp_attributes
     mov rcx, [rdi + CSLOT_ATTRS]
     mov eax, V_OBJECT
     mov edx, OBJ_ATTRS
@@ -2099,13 +2100,13 @@ FN _sp_attributes
 # ---------------------------------------------------------------------------
 #  Rendering a component
 # ---------------------------------------------------------------------------
-# cursor _comp_tag(at, end) — the renderer met a '<': render the component
+# cursor _view_comp_tag(at, end) — the renderer met a '<': render the component
 # or slot tag there and return where to continue, or 0 if it is not one
-FN _comp_tag
+FN _view_comp_tag
     ENTER
     mov rbx, rdi
     mov r12, rsi
-    call _comp_tag_at
+    call _view_comp_tag_at
     cmp rax, TK_OPEN
     je 1f
     cmp rax, TK_SELF
@@ -2116,15 +2117,15 @@ FN _comp_tag
     LEAVE
 1:  mov rdi, rbx
     mov rsi, r12
-    call _comp_component
+    call _view_comp_component
     LEAVE
 2:  mov rdi, rbx
     mov rsi, r12
-    call _comp_slot
+    call _view_comp_slot
     LEAVE
 
-# entry|0 _cm_registry(name_ptr, name_len) — a class component
-FN _cm_registry
+# entry|0 _view_cm_registry(name_ptr, name_len) — a class component
+FN _view_cm_registry
     ENTER
     mov rbx, rdi
     mov r12, rsi
@@ -2134,7 +2135,7 @@ FN _cm_registry
     mov rdx, [r13]
     mov rdi, rbx
     mov rsi, r12
-    call _slice_eq_cstr
+    call _core_slice_eq_cstr
     test rax, rax
     jnz 9f
     add r13, REG_ENTRY
@@ -2143,9 +2144,9 @@ FN _cm_registry
 9:  mov rax, r13
     LEAVE
 
-# bool _cm_in_list(list_cstr, ptr, len) — ptr..len is one of the
+# bool _view_cm_in_list(list_cstr, ptr, len) — ptr..len is one of the
 # comma-separated names
-FN _cm_in_list
+FN _view_cm_in_list
     ENTER
     mov rbx, rdi
     mov r12, rsi
@@ -2168,7 +2169,7 @@ FN _cm_in_list
     mov rdi, rbx
     mov rsi, r12
     mov rdx, r13
-    call _mem_eq
+    call _core_mem_eq
     test rax, rax
     jnz 9f
 4:  movzx eax, byte ptr [r14]
@@ -2180,9 +2181,9 @@ FN _cm_in_list
 8:  xor eax, eax
 9:  LEAVE
 
-# (ptr, len) _cm_anon_view(name_ptr, name_len) — an anonymous component's
+# (ptr, len) _view_cm_anon_view(name_ptr, name_len) — an anonymous component's
 # view: components/<name>, then <name>/index, then <name>/<last segment>
-FN _cm_anon_view
+FN _view_cm_anon_view
     ENTER
     mov rbx, rdi
     mov r12, rsi
@@ -2190,7 +2191,7 @@ FN _cm_anon_view
     mov esi, 11
     mov rdx, rbx
     mov rcx, r12
-    call _cm_concat
+    call _view_cm_concat
     mov r13, rax
     mov r14, rdx
     mov rdi, rax
@@ -2202,7 +2203,7 @@ FN _cm_anon_view
     mov rsi, r14
     LSTR rdx, ".index"
     mov ecx, 6
-    call _cm_concat
+    call _view_cm_concat
     mov rdi, rax
     mov rsi, rdx
     call _view_load
@@ -2219,19 +2220,19 @@ FN _cm_anon_view
     mov rsi, r14
     LSTR rdx, "."
     mov ecx, 1
-    call _cm_concat
+    call _view_cm_concat
     mov rdi, rax
     mov rsi, rdx
     lea rdx, [rbx + r15]
     mov rcx, r12
     sub rcx, r15
-    call _cm_concat
+    call _view_cm_concat
     mov rdi, rax
     mov rsi, rdx
     call _view_load
 9:  LEAVE
 
-# (data, bag) _cm_build(list, count, params_cstr|0, all_bound) — evaluate
+# (data, bag) _view_cm_build(list, count, params_cstr|0, all_bound) — evaluate
 # a tag's attributes in the current scope. Anonymous components (params 0)
 # get every attribute as data (camelCase keys) and in the bag; a class
 # component's constructor parameters are data only, the rest bag only.
@@ -2239,17 +2240,17 @@ FN _cm_anon_view
 #   rbx list, r12 count, r13 params, r14 all_bound, r15 data,
 #   L24 bag, L25 index, L26 attr, L27 to data? / our bag, L28 entry
 #   [rsp]: 0..16 value, 24/32 camel name
-FN _cm_build
+FN _view_cm_build
     ENTER 80
     mov rbx, rdi
     mov r12, rsi
     mov r13, rdx
     mov r14, rcx
     mov edi, 8
-    call _arr_new
+    call _core_arr_new
     mov r15, rax                    # data
     mov edi, 8
-    call _arr_new
+    call _core_arr_new
     mov [rbp + L24], rax            # bag
     mov qword ptr [rbp + L25], 0
 1:  mov rax, [rbp + L25]
@@ -2262,14 +2263,14 @@ FN _cm_build
     cmp qword ptr [rcx + AT_KIND], AK_SKIP
     je 1b
     mov rdi, rcx
-    call _cm_value
+    call _view_cm_value
     mov [rsp + 0], rax
     mov [rsp + 8], rdx
     mov [rsp + 16], rcx
     mov rax, [rbp + L26]
     mov rdi, [rax + AT_NAME]
     mov rsi, [rax + AT_NLEN]
-    call _cm_camel
+    call _view_cm_camel
     mov [rsp + 24], rax
     mov [rsp + 32], rdx
     mov qword ptr [rbp + L27], 1    # to data?
@@ -2277,7 +2278,7 @@ FN _cm_build
     jz 2f
     mov rdi, r13
     mov rsi, rax
-    call _cm_in_list
+    call _view_cm_in_list
     mov [rbp + L27], rax
 2:  cmp qword ptr [rbp + L27], 0
     je 3f
@@ -2287,7 +2288,7 @@ FN _cm_build
     mov rcx, [rsp + 0]
     mov r8, [rsp + 8]
     mov r9, [rsp + 16]
-    call _cm_set
+    call _view_cm_set
     test r13, r13                   # class component: data only
     jnz 1b
 3:  mov rdi, [rsp + 0]
@@ -2301,7 +2302,7 @@ FN _cm_build
     je 5f
     cmp rax, AK_BOOL
     je 5f
-4:  call _cm_sanitize
+4:  call _view_cm_sanitize
     mov rdi, rax
     mov rsi, rdx
     mov rdx, rcx
@@ -2312,13 +2313,13 @@ FN _cm_build
     mov rsi, [rax + AT_NAME]
     mov rdx, [rax + AT_NLEN]
     mov rdi, [rbp + L24]
-    call _cm_set
+    call _view_cm_set
     jmp 1b
 20: # {{ $attributes }} forwarded: the parent bag merged with ours
     mov rdi, [rbp + L24]
     LSTR rsi, "attributes"
     mov edx, 10
-    call _cm_find
+    call _view_cm_find
     test rax, rax
     jz 29f
     cmp qword ptr [rax + SLOT_T], V_OBJECT
@@ -2328,7 +2329,7 @@ FN _cm_build
     mov rax, [rax + SLOT_B]         # the parent bag
     mov [rbp + L26], rax
     mov edi, 8
-    call _arr_new
+    call _core_arr_new
     mov [rbp + L27], rax            # ours, without "attributes"
     mov qword ptr [rbp + L25], 0
 21: mov rax, [rbp + L25]
@@ -2340,24 +2341,24 @@ FN _cm_build
     inc qword ptr [rbp + L25]
     mov rdi, rdx
     LSTR rsi, "attributes"
-    call _cm_key_is
+    call _view_cm_key_is
     test rax, rax
     jnz 21b
     mov rdi, [rbp + L27]
     mov rsi, [rbp + L28]
-    call _cm_set_entry
+    call _view_cm_set_entry
     jmp 21b
 22: mov rdi, [rbp + L26]
     mov rsi, [rbp + L27]
     xor edx, edx
-    call _attrs_merge
+    call _view_attrs_merge
     mov [rbp + L24], rax
 29: mov rax, r15
     mov rdx, [rbp + L24]
     LEAVE
 
-# CSLOT* _cm_new_slot(ptr, len, attrs ARR|0)
-FN _cm_new_slot
+# CSLOT* _view_cm_new_slot(ptr, len, attrs ARR|0)
+FN _view_cm_new_slot
     ENTER
     mov rbx, rdi
     mov r12, rsi
@@ -2365,10 +2366,10 @@ FN _cm_new_slot
     test r13, r13
     jnz 1f
     mov edi, 1
-    call _arr_new
+    call _core_arr_new
     mov r13, rax
 1:  mov edi, CSLOT_SIZE
-    call _arena_alloc
+    call _core_arena_alloc
     test rax, rax
     jz 9f
     mov [rax + CSLOT_PTR], rbx
@@ -2376,26 +2377,26 @@ FN _cm_new_slot
     mov [rax + CSLOT_ATTRS], r13
 9:  LEAVE
 
-# (ptr, len) _cm_render_body(ptr, len) — render a tag's body and take the
+# (ptr, len) _view_cm_render_body(ptr, len) — render a tag's body and take the
 # output, trimmed (ob_start() ... trim(ob_get_clean()))
-FN _cm_render_body
+FN _view_cm_render_body
     ENTER
     TLDG rbx, T_res_len
-    call _render
+    call _view_render
     mov rdi, rbx
-    call _capture_from
+    call _view_capture_from
     mov rdi, rax
     mov rsi, rdx
-    call _trim
+    call _core_trim
     LEAVE
 
-# cursor _comp_component(at, end) — <x-name ...> ... </x-name> or <x-name/>
+# cursor _view_comp_component(at, end) — <x-name ...> ... </x-name> or <x-name/>
 #   rbx at, r12 end, r13/r14 name, r15 attrs ptr / index / view name,
 #   L24 attrs len / attr, L25/L26 body, L27 after, L28 attribute list
 #   [rsp]: 0 count, 8 data, 16 bag, 24 registry entry, 32/40 view,
 #          48 named slots, 56 default slot, 64/72 saved frame, 80 all bound,
 #          96 end of the tag
-FN _comp_component
+FN _view_comp_component
     ENTER 144
     mov rbx, rdi
     mov r12, rsi
@@ -2415,7 +2416,7 @@ FN _comp_component
     je 2f
     mov rdi, rax                    # the matching closing tag
     mov rsi, r12
-    call _comp_find_close
+    call _view_comp_find_close
     test rax, rax
     jz 90f
     mov rcx, [rbp + L27]
@@ -2426,7 +2427,7 @@ FN _comp_component
     mov [rsp + 96], rdx
     mov rdi, rcx                    # "?>" eats the newline after the tag
     lea rsi, [rcx + rax]
-    call _skip_nl
+    call _view_skip_nl
     mov rcx, [rbp + L25]
     add rcx, [rbp + L26]
     sub rcx, rax
@@ -2434,7 +2435,7 @@ FN _comp_component
     mov [rbp + L25], rax
 2:  mov rdi, r15
     mov rsi, [rbp + L24]
-    call _comp_parse_attrs
+    call _view_comp_parse_attrs
     mov [rbp + L28], rax
     mov [rsp + 0], rdx              # count
     mov qword ptr [rsp + 80], 0     # all bound (dynamic)
@@ -2444,7 +2445,7 @@ FN _comp_component
     mov rdi, r13
     mov rsi, r14
     LSTR rdx, "dynamic-component"
-    call _slice_eq_cstr
+    call _core_slice_eq_cstr
     test rax, rax
     jz 4f
     xor r15d, r15d                  # <x-dynamic-component component="...">
@@ -2457,15 +2458,15 @@ FN _comp_component
     mov rdi, [rax + AT_NAME]
     mov rsi, [rax + AT_NLEN]
     LSTR rdx, "component"
-    call _slice_eq_cstr
+    call _core_slice_eq_cstr
     test rax, rax
     jz 3b
     mov rdi, [rbp + L24]
-    call _cm_value
+    call _view_cm_value
     mov rdi, rax
     mov rsi, rdx
     mov rdx, rcx
-    call _val_to_str
+    call _core_val_to_str
     mov r13, rax
     mov r14, rdx
     mov rax, [rbp + L24]
@@ -2473,13 +2474,13 @@ FN _comp_component
     mov qword ptr [rsp + 80], 1
 4:  mov rdi, r13                    # a class, or an anonymous view?
     mov rsi, r14
-    call _cm_registry
+    call _view_cm_registry
     mov [rsp + 24], rax
     test rax, rax
     jnz 5f
     mov rdi, r13
     mov rsi, r14
-    call _cm_anon_view
+    call _view_cm_anon_view
     mov [rsp + 32], rax
     mov [rsp + 40], rdx
     test rax, rax
@@ -2491,28 +2492,28 @@ FN _comp_component
     jz 6f
     mov rdx, [rdx + 16]             # constructor parameters
 6:  mov rcx, [rsp + 80]
-    call _cm_build
+    call _view_cm_build
     mov [rsp + 8], rax              # data
     mov [rsp + 16], rdx             # bag
     mov rdi, rax
-    call _cm_push                   # startComponent()
+    call _view_cm_push                   # startComponent()
     xor edi, edi                    # the default slot: the rendered body
     xor esi, esi
     cmp qword ptr [rbp + L25], 0
     je 7f
     mov rdi, [rbp + L25]
     mov rsi, [rbp + L26]
-    call _cm_render_body
+    call _view_cm_render_body
     mov rdi, rax
     mov rsi, rdx
 7:  xor edx, edx
-    call _cm_new_slot
+    call _view_cm_new_slot
     mov [rsp + 56], rax
-    call _cm_pop                    # renderComponent()
+    call _view_cm_pop                    # renderComponent()
     mov [rsp + 48], rax             # named slots
     mov rdi, [rsp + 8]
-    call _cm_cur_push
-    call _view_frame_push_isolated
+    call _view_cm_cur_push
+    call _lang_view_frame_push_isolated
     mov [rsp + 64], rax
     mov [rsp + 72], rdx
     mov rax, [rsp + 24]
@@ -2527,11 +2528,11 @@ FN _comp_component
     mov edx, V_STR
     mov rcx, r13
     mov r8, r14
-    call _cm_bind
+    call _view_cm_bind
     test r15, r15                   # shouldRender() false
     jz 12f
     mov rdi, r15
-    call _str_len
+    call _core_str_len
     mov rsi, rax
     mov rdi, r15
     call _view_load
@@ -2542,12 +2543,12 @@ FN _comp_component
     LSTR rdi, "View not found for component"
     mov rsi, r13
     mov rdx, r14
-    call _cm_report
+    call _core_cm_report
     jmp 12f
 10: mov rdi, [rsp + 8]              # anonymous: forwarded attributes,
     LSTR rsi, "attributes"          # then the data, as variables
     mov edx, 10
-    call _cm_find
+    call _view_cm_find
     test rax, rax
     jz 11f
     cmp qword ptr [rax + SLOT_T], V_OBJECT
@@ -2555,52 +2556,52 @@ FN _comp_component
     cmp qword ptr [rax + SLOT_A], OBJ_ATTRS
     jne 11f
     mov rdi, [rax + SLOT_B]
-    call _cm_bind_arr
+    call _view_cm_bind_arr
 11: mov rdi, [rsp + 8]
-    call _cm_bind_arr
+    call _view_cm_bind_arr
 12: LSTR rdi, "attributes"
     mov esi, 10
     mov edx, V_OBJECT
     mov ecx, OBJ_ATTRS
     mov r8, [rsp + 16]
-    call _cm_bind
+    call _view_cm_bind
     LSTR rdi, "slot"
     mov esi, 4
     mov edx, V_OBJECT
     mov ecx, OBJ_SLOT
     mov r8, [rsp + 56]
-    call _cm_bind
+    call _view_cm_bind
     mov rdi, [rsp + 48]
-    call _cm_bind_arr
+    call _view_cm_bind_arr
     mov rdi, [rsp + 32]
     test rdi, rdi
     jz 13f
     mov rsi, [rsp + 40]
-    call _render_file
+    call _view_render_file
 13: mov rdi, [rsp + 64]
     mov rsi, [rsp + 72]
-    call _view_frame_pop_isolated
-    call _cm_cur_pop
+    call _lang_view_frame_pop_isolated
+    call _view_cm_cur_pop
     jmp 80f
 85: LSTR rdi, "Unable to locate a class or view for component"
     mov rsi, r13
     mov rdx, r14
-    call _cm_report
+    call _core_cm_report
 80: mov rdi, [rsp + 96]
     TSTG rdi, T_last_tag_end
     mov rsi, r12
-    call _skip_nl
+    call _view_skip_nl
     LEAVE
 90: xor eax, eax
     LEAVE
 
-# cursor _comp_slot(at, end) — <x-slot:name ...> or <x-slot name="..."> in a
+# cursor _view_comp_slot(at, end) — <x-slot:name ...> or <x-slot name="..."> in a
 # component's body: rendered now, handed to the component
 #   rbx at, r12 end, r13/r14 tag name, r15 attrs ptr / index / slot,
 #   L24 attrs len / attr / stack entry, L25 after the tag, L26 contents end,
 #   L27 after </x-slot>, L28 attribute list
 #   [rsp]: 0 count, 8/16 slot name, 24 slot attributes
-FN _comp_slot
+FN _view_comp_slot
     ENTER 80
     mov rbx, rdi
     mov r12, rsi
@@ -2614,14 +2615,14 @@ FN _comp_slot
     mov [rbp + L25], rax
     mov rdi, rax
     mov rsi, r12
-    call _comp_find_close
+    call _view_comp_find_close
     test rax, rax
     jz 90f
     mov [rbp + L26], rax            # contents end
     mov [rbp + L27], rdx            # after </x-slot>
     mov rdi, r15
     mov rsi, [rbp + L24]
-    call _comp_parse_attrs
+    call _view_comp_parse_attrs
     mov [rbp + L28], rax
     mov [rsp + 0], rdx
     LSTR rax, "slot"                # the slot's name
@@ -2639,7 +2640,7 @@ FN _comp_slot
     jz 5f
     mov rdi, [rsp + 8]
     mov rsi, [rsp + 16]
-    call _cm_camel
+    call _view_cm_camel
     mov [rsp + 8], rax
     mov [rsp + 16], rdx
     jmp 5f
@@ -2653,18 +2654,18 @@ FN _comp_slot
     mov rdi, [rax + AT_NAME]
     mov rsi, [rax + AT_NLEN]
     LSTR rdx, "name"
-    call _slice_eq_cstr
+    call _core_slice_eq_cstr
     test rax, rax
     jz 4b
     mov rax, [rbp + L24]
     cmp qword ptr [rax + AT_KIND], AK_BOOL
     je 4b
     mov rdi, rax
-    call _cm_value
+    call _view_cm_value
     mov rdi, rax
     mov rsi, rdx
     mov rdx, rcx
-    call _val_to_str
+    call _core_val_to_str
     mov [rsp + 8], rax
     mov [rsp + 16], rdx
     mov rax, [rbp + L24]
@@ -2673,19 +2674,19 @@ FN _comp_slot
     mov rsi, [rsp + 0]
     xor edx, edx
     xor ecx, ecx
-    call _cm_build
+    call _view_cm_build
     mov [rsp + 24], rdx
     LSTR rdi, " "                   # " @slot(...) "
     mov esi, 1
-    call _echo
+    call _http_echo
     mov rdi, [rbp + L25]
     mov rsi, [rbp + L26]
     sub rsi, rdi
-    call _cm_render_body
+    call _view_cm_render_body
     mov rdi, rax
     mov rsi, rdx
     mov rdx, [rsp + 24]
-    call _cm_new_slot
+    call _view_cm_new_slot
     mov r15, rax
     TLDG rax, T_comp_top              # into the innermost component's slots
     test rax, rax
@@ -2701,7 +2702,7 @@ FN _comp_slot
     test rdi, rdi
     jnz 6f
     mov edi, 4
-    call _arr_new
+    call _core_arr_new
     mov rcx, [rbp + L24]
     mov [rcx + CE_SLOTS], rax
     mov rdi, rax
@@ -2710,12 +2711,12 @@ FN _comp_slot
     mov ecx, V_OBJECT
     mov r8d, OBJ_SLOT
     mov r9, r15
-    call _cm_set
+    call _view_cm_set
 8:  mov rax, [rbp + L27]
     TSTG rax, T_last_tag_end
     mov rdi, rax
     mov rsi, r12
-    call _skip_nl
+    call _view_skip_nl
     LEAVE
 90: xor eax, eax
     LEAVE
@@ -2735,8 +2736,8 @@ Lslot_has_dash:
     ret
 
 # --- the component stacks ---------------------------------------------------
-# void _cm_push(data) — a component whose body renders next
-FN _cm_push
+# void _view_cm_push(data) — a component whose body renders next
+FN _view_cm_push
     TLDG rax, T_comp_top
     cmp rax, MAX_COMP
     jae 9f
@@ -2750,8 +2751,8 @@ FN _cm_push
     TSTG rax, T_comp_top
     ret
 
-# slots|0 _cm_pop()
-FN _cm_pop
+# slots|0 _view_cm_pop()
+FN _view_cm_pop
     TLDG rcx, T_comp_top
     xor eax, eax
     test rcx, rcx
@@ -2765,8 +2766,8 @@ FN _cm_pop
     mov rax, [rdx + rcx + CE_SLOTS]
 9:  ret
 
-# void _cm_cur_push(data) / _cm_cur_pop() — components whose view renders
-FN _cm_cur_push
+# void _view_cm_cur_push(data) / _view_cm_cur_pop() — components whose view renders
+FN _view_cm_cur_push
     TLDG rax, T_comp_cur_top
     cmp rax, MAX_COMP
     jae 9f
@@ -2775,7 +2776,7 @@ FN _cm_cur_push
 9:  inc rax
     TSTG rax, T_comp_cur_top
     ret
-FN _cm_cur_pop
+FN _view_cm_cur_pop
     TLDG rax, T_comp_cur_top
     test rax, rax
     jz 9f
@@ -2783,10 +2784,10 @@ FN _cm_cur_pop
     TSTG rax, T_comp_cur_top
 9:  ret
 
-# slot|0 _cm_consume(key_ptr, key_len) — getConsumableComponentData(): the
+# slot|0 _view_cm_consume(key_ptr, key_len) — getConsumableComponentData(): the
 # rendering components' data (innermost first), then the enclosing
 # components that are still collecting their bodies
-FN _cm_consume
+FN _view_cm_consume
     ENTER
     mov rbx, rdi
     mov r12, rsi
@@ -2801,7 +2802,7 @@ FN _cm_consume
     mov rdi, [rax + r13*8]
     mov rsi, rbx
     mov rdx, r12
-    call _cm_find
+    call _view_cm_find
     test rax, rax
     jnz 9f
     jmp 1b
@@ -2818,7 +2819,7 @@ FN _cm_consume
     mov rdi, [rcx + rax + CE_DATA]
     mov rsi, rbx
     mov rdx, r12
-    call _cm_find
+    call _view_cm_find
     test rax, rax
     jnz 9f
     jmp 4b
@@ -2845,7 +2846,7 @@ _cm_is_unset:
 # stays in $attributes is no longer a variable
 #   rbx props, r12 end, r13 bag, r14 prop names, r15 index,
 #   L24 entry, L25 remaining attributes, L26 variable slot; [rsp]: 0/8 name
-FN _bd_props
+FN _view_bd_props
     ENTER 64
     mov r12, rsi
     TLA rax, T_dir_tok
@@ -2853,13 +2854,13 @@ FN _bd_props
     mov rsi, [rax + DT_ALEN]
     test rdi, rdi
     jz 99f
-    call _blade_eval
+    call _view_blade_eval
     cmp rax, V_ARRAY
     jne 99f
     mov rbx, rdx                    # the props
     LSTR rdi, "attributes"          # $attributes ??= new ComponentAttributeBag
     mov esi, 10
-    call _var_find
+    call _lang_var_find
     xor r13d, r13d
     test rax, rax
     jz 1f
@@ -2871,10 +2872,10 @@ FN _bd_props
 1:  test r13, r13
     jnz 2f
     mov edi, 1
-    call _arr_new
+    call _core_arr_new
     mov r13, rax
 2:  mov edi, 8                      # the prop names, and their kebab-case
-    call _arr_new
+    call _core_arr_new
     mov r14, rax
     xor r15d, r15d
 3:  cmp r15, [rbx + ARR_COUNT]
@@ -2887,34 +2888,34 @@ FN _bd_props
     mov rdi, [rax + ENT_VAL + SLOT_T]
     mov rsi, [rax + ENT_VAL + SLOT_A]
     mov rdx, [rax + ENT_VAL + SLOT_B]
-    call _val_to_str
+    call _core_val_to_str
     jmp 41f
 4:  mov rdi, rax
-    call _cm_key_str
+    call _view_cm_key_str
 41: mov [rsp + 0], rax
     mov [rsp + 8], rdx
     mov rdi, r14
-    call _arr_push
+    call _core_arr_push
     mov rdi, rax
     mov esi, V_STR
     mov rdx, [rsp + 0]
     mov rcx, [rsp + 8]
-    call _cm_store
+    call _view_cm_store
     mov rdi, [rsp + 0]
     mov rsi, [rsp + 8]
-    call _cm_kebab
+    call _view_cm_kebab
     mov [rsp + 0], rax
     mov [rsp + 8], rdx
     mov rdi, r14
-    call _arr_push
+    call _core_arr_push
     mov rdi, rax
     mov esi, V_STR
     mov rdx, [rsp + 0]
     mov rcx, [rsp + 8]
-    call _cm_store
+    call _view_cm_store
     jmp 3b
 5:  mov edi, 8                      # split the bag
-    call _arr_new
+    call _core_arr_new
     mov [rbp + L25], rax            # the remaining attributes
     xor r15d, r15d
 6:  cmp r15, [r13 + ARR_COUNT]
@@ -2924,18 +2925,18 @@ FN _bd_props
     inc r15
     mov rdi, r14
     mov rsi, rax
-    call _cm_in_values
+    call _view_cm_in_values
     test rax, rax
     jnz 7f
     mov rdi, [rbp + L25]
     mov rsi, [rbp + L24]
-    call _cm_set_entry
+    call _view_cm_set_entry
     jmp 6b
 7:  mov rdi, [rbp + L24]            # $$key = $$key ?? $value
-    call _cm_key_str
+    call _view_cm_key_str
     mov rdi, rax
     mov rsi, rdx
-    call _var_slot
+    call _lang_var_slot
     mov [rbp + L26], rax
     mov rdi, rax
     call _cm_is_unset
@@ -2946,14 +2947,14 @@ FN _bd_props
     mov rsi, [rax + ENT_VAL + SLOT_T]
     mov rdx, [rax + ENT_VAL + SLOT_A]
     mov rcx, [rax + ENT_VAL + SLOT_B]
-    call _cm_store
+    call _view_cm_store
     jmp 6b
 8:  LSTR rdi, "attributes"
     mov esi, 10
     mov edx, V_OBJECT
     mov ecx, OBJ_ATTRS
     mov r8, [rbp + L25]
-    call _cm_bind
+    call _view_cm_bind
     xor r15d, r15d                  # the defaults
 9:  cmp r15, [rbx + ARR_COUNT]
     jae 11f
@@ -2963,10 +2964,10 @@ FN _bd_props
     cmp qword ptr [rax + ENT_KEY + SLOT_T], V_STR
     jne 9b
     mov rdi, rax
-    call _cm_key_str
+    call _view_cm_key_str
     mov rdi, rax
     mov rsi, rdx
-    call _var_slot
+    call _lang_var_slot
     mov [rbp + L26], rax
     mov rdi, rax
     call _cm_is_unset
@@ -2977,7 +2978,7 @@ FN _bd_props
     mov rsi, [rax + ENT_VAL + SLOT_T]
     mov rdx, [rax + ENT_VAL + SLOT_A]
     mov rcx, [rax + ENT_VAL + SLOT_B]
-    call _cm_store
+    call _view_cm_store
     jmp 9b
 11: xor r15d, r15d                  # attributes are not variables
 12: mov rax, [rbp + L25]
@@ -2986,28 +2987,28 @@ FN _bd_props
     ENTRY rcx, rax, r15
     inc r15
     mov rdi, rcx
-    call _cm_key_str
+    call _view_cm_key_str
     mov [rsp + 0], rax
     mov [rsp + 8], rdx
     mov rdi, rax
     mov rsi, rdx
-    call _var_find
+    call _lang_var_find
     test rax, rax
     jz 12b
     mov rdi, [rsp + 0]
     mov rsi, [rsp + 8]
-    call _var_slot
+    call _lang_var_slot
     mov qword ptr [rax], V_UNDEF
     mov qword ptr [rax + 8], 0
     mov qword ptr [rax + 16], 0
     jmp 12b
 99: mov rdi, r12
-    call _tok_next
+    call _view_tok_next
     LEAVE
 
 # @aware(['color' => 'gray']) — values from the enclosing components
 #   rbx the list, r12 end, r13 entry, r15 index; [rsp]: 0/8 name, 16..32 value
-FN _bd_aware
+FN _view_bd_aware
     ENTER 48
     mov r12, rsi
     TLA rax, T_dir_tok
@@ -3015,7 +3016,7 @@ FN _bd_aware
     mov rsi, [rax + DT_ALEN]
     test rdi, rdi
     jz 99f
-    call _blade_eval
+    call _view_blade_eval
     cmp rax, V_ARRAY
     jne 99f
     mov rbx, rdx
@@ -3027,7 +3028,7 @@ FN _bd_aware
     cmp qword ptr [r13 + ENT_KEY + SLOT_T], V_STR
     jne 2f
     mov rdi, r13                    # 'name' => default
-    call _cm_key_str
+    call _view_cm_key_str
     mov [rsp + 0], rax
     mov [rsp + 8], rdx
     mov rax, [r13 + ENT_VAL + SLOT_T]
@@ -3037,7 +3038,7 @@ FN _bd_aware
 2:  mov rdi, [r13 + ENT_VAL + SLOT_T] # 'name' (default null)
     mov rsi, [r13 + ENT_VAL + SLOT_A]
     mov rdx, [r13 + ENT_VAL + SLOT_B]
-    call _val_to_str
+    call _core_val_to_str
     mov [rsp + 0], rax
     mov [rsp + 8], rdx
     mov eax, V_NULL
@@ -3048,7 +3049,7 @@ FN _bd_aware
     mov [rsp + 32], rcx
     mov rdi, [rsp + 0]
     mov rsi, [rsp + 8]
-    call _cm_consume
+    call _view_cm_consume
     test rax, rax
     jz 4f
     mov rdx, [rax + SLOT_A]
@@ -3062,8 +3063,8 @@ FN _bd_aware
     mov rdx, [rsp + 16]
     mov rcx, [rsp + 24]
     mov r8, [rsp + 32]
-    call _cm_bind
+    call _view_cm_bind
     jmp 1b
 99: mov rdi, r12
-    call _tok_next
+    call _view_tok_next
     LEAVE

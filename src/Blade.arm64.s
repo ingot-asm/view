@@ -24,10 +24,11 @@
 //  (_ctl_stack) and their closing directive jumps back to the body.
 // ============================================================================
 .include "ingot.inc"
+.include "view.inc"
 
 .equ MAX_CAP, 64                    // open @section/@push captures
 
-// the directive just parsed by _dir_parse: _dir_tok, DT_* in view.inc
+// the directive just parsed by _view_dir_parse: _dir_tok, DT_* in view.inc
 
 // control stack entry (a running loop or @switch)
 .equ CT_KIND,  0                    // CT_FOREACH / CT_FOR / CT_WHILE / CT_SWITCH
@@ -67,7 +68,7 @@ SECTION_DATA
     mov x0, x19
     sub x1, x20, x19
     LSTR x2, "\lit"
-    bl _slice_starts_cstr
+    bl _core_slice_starts_cstr
     cbnz x0, \target
 .endm
 
@@ -97,7 +98,7 @@ FN _view_reset
     TSTG xzr, T_once_count, x9
     mov x0, #HOOK_VIEW_RESET        // e.g. the translator's per-request cache
     mov x1, #0
-    b _hooks_run
+    b _core_hooks_run
 
 // void _view_with_value(name_cstr, t, a, b) — bind in the current frame
 FN _view_with_value
@@ -106,10 +107,10 @@ FN _view_with_value
     mov x20, x1
     mov x21, x2
     mov x22, x3
-    bl _str_len
+    bl _core_str_len
     mov x1, x0
     mov x0, x19
-    bl _var_slot
+    bl _lang_var_slot
     stp x20, x21, [x0]
     str x22, [x0, #16]
     cmp x20, #V_ARRAY
@@ -177,7 +178,7 @@ FN _view_path
     TLDG x9, T_view_root
     cbnz x9, 1f
     LSTR x0, "VIEW_PATH"
-    bl _env
+    bl _dotenv_env
     cbnz x0, 0f
     LSTR x0, "resources/views"
     mov x1, #15
@@ -192,7 +193,7 @@ FN _view_path
     b.hi 9f
     mov x0, x21
     TLDG x1, T_view_root
-    bl _mem_copy
+    bl _core_mem_copy
     cmp x0, x21
     b.eq 2f
     ldurb w9, [x0, #-1]
@@ -209,7 +210,7 @@ FN _view_path
 4:  strb w9, [x0], #1
     b 2b
 5:  LSTR x1, ".blade.html"
-    bl _buf_cstr
+    bl _core_buf_cstr
     strb wzr, [x0]
 9:  mov x0, x21
     LEAVE
@@ -218,7 +219,7 @@ FN _view_exists
     stp x29, x30, [sp, #-16]!
     mov x29, sp
     bl _view_path
-    bl _file_exists
+    bl _core_file_exists
     ldp x29, x30, [sp], #16
     ret
 
@@ -255,7 +256,7 @@ FN _view_load
     add x26, x26, #1
     b 3b
 5:  mov x0, x21
-    bl _file_read
+    bl _core_file_read
     cbz x0, 9f
     cmp x25, #MAX_FILES
     b.hs 9f
@@ -293,9 +294,9 @@ FN _view_file_of
 //  Output capture — ob_start() / ob_get_clean() over the response body, for
 //  @section and @push blocks (_cap_stack: name ptr, name len, start offset)
 // ---------------------------------------------------------------------------
-// (ptr, len) _capture_from(start) — cut what was written since offset start
+// (ptr, len) _view_capture_from(start) — cut what was written since offset start
 // into an arena string
-FN _capture_from
+FN _view_capture_from
     ENTER
     mov x19, x0
     TLDG x20, T_res_len
@@ -304,15 +305,15 @@ FN _capture_from
     TLDG x9, T_res_buf
     add x0, x9, x19
     sub x1, x20, x19
-    bl _arena_dup
+    bl _core_arena_dup
     TSTG x19, T_res_len, x9
     LEAVE
 8:  mov x0, #0
     mov x1, #0
     LEAVE
 
-// void _cap_begin(name_ptr, name_len) — start capturing a block
-FN _cap_begin
+// void _view_cap_begin(name_ptr, name_len) — start capturing a block
+FN _view_cap_begin
     TLDG x9, T_cap_top
     cmp x9, #MAX_CAP
     b.hs 9f
@@ -326,9 +327,9 @@ FN _cap_begin
     TSTG x9, T_cap_top, x11
 9:  ret
 
-// (name_ptr, name_len, content_ptr, content_len) _cap_end() — finish the
+// (name_ptr, name_len, content_ptr, content_len) _view_cap_end() — finish the
 // innermost capture; name_ptr = 0 when none is open
-FN _cap_end
+FN _view_cap_end
     ENTER
     TLDG x9, T_cap_top
     cbz x9, 8f
@@ -339,7 +340,7 @@ FN _cap_end
     madd x10, x9, x11, x10
     ldp x19, x20, [x10]
     ldr x0, [x10, #16]
-    bl _capture_from
+    bl _view_capture_from
     mov x2, x0
     mov x3, x1
     mov x0, x19
@@ -351,9 +352,9 @@ FN _cap_end
     mov x3, #0
     LEAVE
 
-// (ptr, len) _str_replace_all(hay, hay_len, needle, needle_len, rep, rep_len)
+// (ptr, len) _view_str_replace_all(hay, hay_len, needle, needle_len, rep, rep_len)
 // — str_replace() into the arena; the input itself when nothing matches
-FN _str_replace_all
+FN _view_str_replace_all
     ENTER
     mov x19, x0
     mov x20, x1
@@ -368,7 +369,7 @@ FN _str_replace_all
     sub x1, x20, x26
     mov x2, x21
     mov x3, x22
-    bl _mem_find
+    bl _core_mem_find
     tbnz x0, #63, 2f
     add x25, x25, #1
     add x26, x26, x0
@@ -378,7 +379,7 @@ FN _str_replace_all
     sub x9, x24, x22
     madd x27, x25, x9, x20          // result length
     add x0, x27, #1
-    bl _arena_alloc
+    bl _core_arena_alloc
     cbz x0, 9f
     mov x28, x0
     mov x25, x0                     // write cursor
@@ -387,23 +388,23 @@ FN _str_replace_all
     sub x1, x20, x26
     mov x2, x21
     mov x3, x22
-    bl _mem_find
+    bl _core_mem_find
     tbnz x0, #63, 4f
     mov x2, x0
     add x1, x19, x26
     add x26, x26, x0
     add x26, x26, x22
     mov x0, x25
-    bl _mem_copy
+    bl _core_mem_copy
     mov x1, x23
     mov x2, x24
-    bl _mem_copy
+    bl _core_mem_copy
     mov x25, x0
     b 3b
 4:  mov x0, x25
     add x1, x19, x26
     sub x2, x20, x26
-    bl _mem_copy
+    bl _core_mem_copy
     mov x0, x28
     mov x1, x27
     LEAVE
@@ -416,8 +417,8 @@ FN _str_replace_all
 //  renders first, so its sections exist when the layout's @section/@show
 //  runs; @parent leaves a placeholder that the parent's content replaces.
 // ---------------------------------------------------------------------------
-// slot* _section_slot(name_ptr, name_len, create) — 0 when absent
-FN _section_slot
+// slot* _view_section_slot(name_ptr, name_len, create) — 0 when absent
+FN _view_section_slot
     ENTER
     mov x19, x0
     mov x20, x1
@@ -426,7 +427,7 @@ FN _section_slot
     cbnz x22, 1f
     cbz x21, 8f
     mov x0, #8
-    bl _arr_new
+    bl _core_arr_new
     cbz x0, 8f
     mov x22, x0
     TSTG x22, T_sections_arr, x9
@@ -435,28 +436,28 @@ FN _section_slot
     mov x2, x19
     mov x3, x20
     cbz x21, 2f
-    bl _arr_slot
+    bl _core_arr_slot
     LEAVE
-2:  bl _arr_find
+2:  bl _core_arr_find
     LEAVE
 8:  mov x0, #0
     LEAVE
 
-// (ptr, len) _parent_placeholder(name_ptr, name_len) —
+// (ptr, len) _view_parent_placeholder(name_ptr, name_len) —
 // "##parent-placeholder-<name>##" (Blade uses sha1(name))
-FN _parent_placeholder
+FN _view_parent_placeholder
     ENTER
     mov x19, x0
     mov x20, x1
     add x0, x1, #24
-    bl _arena_alloc
+    bl _core_arena_alloc
     cbz x0, 8f
     mov x21, x0
     LSTR x1, "##parent-placeholder-"
-    bl _buf_cstr
+    bl _core_buf_cstr
     mov x1, x19
     mov x2, x20
-    bl _mem_copy
+    bl _core_mem_copy
     mov w9, #35
     strb w9, [x0], #1
     strb w9, [x0], #1
@@ -467,17 +468,17 @@ FN _parent_placeholder
     mov x1, #0
     LEAVE
 
-// void _section_extend(name_ptr, name_len, content_ptr, content_len) —
+// void _view_section_extend(name_ptr, name_len, content_ptr, content_len) —
 // extendSection(): a section defined before keeps its content, with our
 // content standing in for its @parent
-FN _section_extend
+FN _view_section_extend
     ENTER
     mov x19, x0
     mov x20, x1
     mov x21, x2
     mov x22, x3
     mov x2, #1
-    bl _section_slot
+    bl _view_section_slot
     cbz x0, 9f
     mov x23, x0
     ldr x9, [x23]
@@ -485,14 +486,14 @@ FN _section_extend
     b.ne 5f
     mov x0, x19
     mov x1, x20
-    bl _parent_placeholder
+    bl _view_parent_placeholder
     mov x2, x0
     mov x3, x1
     ldr x0, [x23, #8]
     ldr x1, [x23, #16]
     mov x4, x21
     mov x5, x22
-    bl _str_replace_all
+    bl _view_str_replace_all
     mov x21, x0
     mov x22, x1
 5:  mov x9, #V_STR
@@ -500,9 +501,9 @@ FN _section_extend
     stp x21, x22, [x23, #8]
 9:  LEAVE
 
-// void _section_set(name_ptr, name_len, content_ptr, content_len, append) —
+// void _view_section_set(name_ptr, name_len, content_ptr, content_len, append) —
 // @overwrite (replace) / @append (concatenate)
-FN _section_set
+FN _view_section_set
     ENTER
     mov x19, x0
     mov x20, x1
@@ -510,7 +511,7 @@ FN _section_set
     mov x22, x3
     mov x24, x4
     mov x2, #1
-    bl _section_slot
+    bl _view_section_slot
     cbz x0, 9f
     mov x23, x0
     cbz x24, 5f
@@ -523,7 +524,7 @@ FN _section_set
     mov x3, #V_STR
     mov x4, x21
     mov x5, x22
-    bl _val_concat
+    bl _core_val_concat
     mov x21, x1
     mov x22, x2
 5:  mov x9, #V_STR
@@ -531,14 +532,14 @@ FN _section_set
     stp x21, x22, [x23, #8]
 9:  LEAVE
 
-// (ptr, len, found) _section_yield(name_ptr, name_len) — yieldContent():
+// (ptr, len, found) _view_section_yield(name_ptr, name_len) — yieldContent():
 // the content without its @parent placeholder ("@@parent" reads "@parent")
-FN _section_yield
+FN _view_section_yield
     ENTER
     mov x19, x0
     mov x20, x1
     mov x2, #0
-    bl _section_slot
+    bl _view_section_slot
     cbz x0, 8f
     ldr x9, [x0]
     cmp x9, #V_STR
@@ -551,24 +552,24 @@ FN _section_yield
     mov x3, #8
     LSTR x4, "--parent--holder--"
     mov x5, #18
-    bl _str_replace_all
+    bl _view_str_replace_all
     mov x21, x0
     mov x22, x1
     mov x0, x19
     mov x1, x20
-    bl _parent_placeholder
+    bl _view_parent_placeholder
     mov x2, x0
     mov x3, x1
     mov x0, x21
     mov x1, x22
     mov x4, #0
     mov x5, #0
-    bl _str_replace_all
+    bl _view_str_replace_all
     LSTR x2, "--parent--holder--"
     mov x3, #18
     LSTR x4, "@parent"
     mov x5, #7
-    bl _str_replace_all
+    bl _view_str_replace_all
     mov x2, #1
     LEAVE
 8:  mov x0, #0
@@ -580,8 +581,8 @@ FN _section_yield
 //  Stacks — Factory::$pushes / $prepends: stack name => ARR(render count =>
 //  content). @stack prints the prepends (newest render first), then pushes.
 // ---------------------------------------------------------------------------
-// void _stack_extend(name_ptr, name_len, content_ptr, content_len, prepend)
-FN _stack_extend
+// void _view_stack_extend(name_ptr, name_len, content_ptr, content_len, prepend)
+FN _view_stack_extend
     ENTER
     mov x19, x0
     mov x20, x1
@@ -594,20 +595,20 @@ FN _stack_extend
 1:  ldr x0, [x24]
     cbnz x0, 2f
     mov x0, #4
-    bl _arr_new
+    bl _core_arr_new
     cbz x0, 9f
     str x0, [x24]
 2:  mov x1, #V_STR
     mov x2, x19
     mov x3, x20
-    bl _arr_slot
+    bl _core_arr_slot
     cbz x0, 9f
     mov x25, x0
     ldr x9, [x25]
     cmp x9, #V_ARRAY
     b.eq 3f
     mov x0, #4
-    bl _arr_new
+    bl _core_arr_new
     cbz x0, 9f
     mov x9, #V_ARRAY
     stp x9, x0, [x25]
@@ -616,7 +617,7 @@ FN _stack_extend
     mov x1, #V_INT
     TLDG x2, T_render_count
     mov x3, #0
-    bl _arr_slot
+    bl _core_arr_slot
     cbz x0, 9f
     mov x25, x0
     ldr x9, [x25]
@@ -636,7 +637,7 @@ FN _stack_extend
     mov x3, #V_STR
     mov x4, x21
     mov x5, x22
-5:  bl _val_concat
+5:  bl _core_val_concat
     mov x21, x1
     mov x22, x2
 6:  mov x9, #V_STR
@@ -644,9 +645,9 @@ FN _stack_extend
     stp x21, x22, [x25, #8]
 9:  LEAVE
 
-// bool _stack_yield(name_ptr, name_len) — yieldPushContent(): echo the
+// bool _view_stack_yield(name_ptr, name_len) — yieldPushContent(): echo the
 // stack; false when nothing was ever pushed or prepended to it
-FN _stack_yield
+FN _view_stack_yield
     ENTER
     mov x19, x0
     mov x20, x1
@@ -656,7 +657,7 @@ FN _stack_yield
     mov x1, #V_STR
     mov x2, x19
     mov x3, x20
-    bl _arr_find
+    bl _core_arr_find
     cbz x0, 3f
     ldr x9, [x0]
     cmp x9, #V_ARRAY
@@ -671,14 +672,14 @@ FN _stack_yield
     madd x9, x23, x10, x9
     ldr x0, [x9, #ENT_VAL + SLOT_A]
     ldr x1, [x9, #ENT_VAL + SLOT_B]
-    bl _echo
+    bl _http_echo
     b 1b
 3:  TLDG x0, T_pushes_arr
     cbz x0, 6f
     mov x1, #V_STR
     mov x2, x19
     mov x3, x20
-    bl _arr_find
+    bl _core_arr_find
     cbz x0, 6f
     ldr x9, [x0]
     cmp x9, #V_ARRAY
@@ -694,7 +695,7 @@ FN _stack_yield
     madd x9, x23, x10, x9
     ldr x0, [x9, #ENT_VAL + SLOT_A]
     ldr x1, [x9, #ENT_VAL + SLOT_B]
-    bl _echo
+    bl _http_echo
     add x23, x23, #1
     b 4b
 6:  mov x0, x21
@@ -704,8 +705,8 @@ FN _stack_yield
 //  @once / @pushOnce keys — Blade gives each compiled occurrence a UUID; we
 //  key on (view file hash, offset), or on an explicit id
 // ---------------------------------------------------------------------------
-// bool _once_mark(k1, k2) — true the first time the key is seen
-FN _once_mark
+// bool _view_once_mark(k1, k2) — true the first time the key is seen
+FN _view_once_mark
     TLA x9, T_once_keys
     TLDG x10, T_once_count
     mov x11, #0
@@ -729,25 +730,25 @@ FN _once_mark
 5:  mov x0, #0
     ret
 
-// bool _once_first_at(at) — for the directive occurrence at `at`
-FN _once_first_at
+// bool _view_once_first_at(at) — for the directive occurrence at `at`
+FN _view_once_first_at
     ENTER
     mov x19, x0
     bl _view_file_of
     sub x1, x19, x1
-    bl _once_mark
+    bl _view_once_mark
     LEAVE
 
-// bool _once_first_id(ptr, len) — for an explicit id
-FN _once_first_id
+// bool _view_once_first_id(ptr, len) — for an explicit id
+FN _view_once_first_id
     ENTER
-    bl _fnv
+    bl _view_fnv
     mov x1, #-1
-    bl _once_mark
+    bl _view_once_mark
     LEAVE
 
-// hash _fnv(ptr, len) — FNV-1a 64
-FN _fnv
+// hash _view_fnv(ptr, len) — FNV-1a 64
+FN _view_fnv
     mov x9, #0x2325
     movk x9, #0x8422, lsl #16
     movk x9, #0x9ce4, lsl #32
@@ -767,7 +768,7 @@ FN _fnv
 //  view('name') — View::render(): render the file; a view that used
 //  @extends then renders its layout at the end (Blade's compiled footer)
 // ---------------------------------------------------------------------------
-FN _view
+FN _view_make
     ENTER
     mov x19, x0
     TSTG xzr, T_sections_arr, x9      // Factory::flushState()
@@ -780,13 +781,13 @@ FN _view
     TSTG xzr, T_comp_cur_top, x9
     TLA x9, T_pending_ext
     stp xzr, xzr, [x9]
-    bl _str_len
+    bl _core_str_len
     mov x20, x0
     mov x0, x19
     mov x1, x20
     bl _view_load
     cbz x0, 8f
-    bl _render_file
+    bl _view_render_file
     LEAVE
 8:  mov x0, x19
     mov x1, x20
@@ -799,20 +800,20 @@ FN _view_not_found
     mov x19, x0
     mov x20, x1
     mov x0, #500
-    bl _response_status
+    bl _http_response_status
     LSTR x0, "View ["
-    bl _echo_cstr
+    bl _http_echo_cstr
     mov x0, x19
     mov x1, x20
-    bl _echo_e
+    bl _http_echo_e
     LSTR x0, "] not found."
-    bl _echo_cstr
+    bl _http_echo_cstr
     LEAVE
 
-// void _render_file(ptr, len) — one view's contents: render, then the
+// void _view_render_file(ptr, len) — one view's contents: render, then the
 // @extends layout (in a frame of its own, seeing our variables), then
 // ltrim() the whole output as PhpEngine does
-FN _render_file
+FN _view_render_file
     ENTER
     mov x19, x0
     mov x20, x1
@@ -828,7 +829,7 @@ FN _render_file
     str x10, [x9]
     mov x0, x19
     mov x1, x20
-    bl _render
+    bl _view_render
     TLA x9, T_pending_ext
     ldp x24, x25, [x9]
     stp x22, x23, [x9]
@@ -839,26 +840,26 @@ FN _render_file
     b.eq 1f
     LSTR x0, "\n"
     mov x1, #1
-    bl _echo
+    bl _http_echo
 1:  mov x0, x24
     mov x1, x25
-    bl _blade_eval
+    bl _view_blade_eval
     cmn x0, #1
     b.eq 5f
-    bl _val_to_str
+    bl _core_val_to_str
     mov x26, x0
     mov x27, x1
     bl _view_load
     cbz x0, 4f
     mov x24, x0
     mov x25, x1
-    bl _view_frame_push
+    bl _lang_view_frame_push
     mov x28, x0
     mov x0, x24
     mov x1, x25
-    bl _render_file
+    bl _view_render_file
     mov x0, x28
-    bl _view_frame_pop
+    bl _lang_view_frame_pop
     b 5f
 4:  mov x0, x26
     mov x1, x27
@@ -868,7 +869,7 @@ FN _render_file
     sub x10, x10, #1
     str x10, [x9]
     mov x0, x21
-    bl _response_ltrim_from
+    bl _view_response_ltrim_from
     LEAVE
 9:  TLA x9, T_pending_ext
     stp x22, x23, [x9]
@@ -877,87 +878,87 @@ FN _render_file
 // ---------------------------------------------------------------------------
 //  Expressions — the bridge to Expression.arm64.s, with error reporting
 // ---------------------------------------------------------------------------
-// (t, a, b) _blade_eval(ptr, len) — V_UNDEF when the expression failed
-FN _blade_eval
+// (t, a, b) _view_blade_eval(ptr, len) — V_UNDEF when the expression failed
+FN _view_blade_eval
     ENTER
     mov x19, x0
     mov x20, x1
     TSTG xzr, T_val_error, x9
     TSTG xzr, T_val_exc, x9
-    bl _expr_eval
+    bl _lang_expr_eval
     TLDG x9, T_val_error
     cbz x9, 9f
     mov x0, x19
     mov x1, x20
-    bl _blade_report
+    bl _view_blade_report
     mov x0, #V_UNDEF
     mov x1, #0
     mov x2, #0
 9:  LEAVE
 
-// void _blade_exec(ptr, len) — @php block statements
-FN _blade_exec
+// void _view_blade_exec(ptr, len) — @php block statements
+FN _view_blade_exec
     ENTER
     mov x19, x0
     mov x20, x1
     TSTG xzr, T_val_error, x9
     TSTG xzr, T_val_exc, x9
-    bl _expr_exec
+    bl _lang_expr_exec
     TLDG x9, T_val_error
     cbz x9, 9f
     mov x0, x19
     mov x1, x20
-    bl _blade_report
+    bl _view_blade_report
 9:  LEAVE
 
-// void _blade_assign(lv_ptr, lv_len, t, a, b) — @foreach targets
-FN _blade_assign
+// void _view_blade_assign(lv_ptr, lv_len, t, a, b) — @foreach targets
+FN _view_blade_assign
     ENTER
     mov x19, x0
     mov x20, x1
     TSTG xzr, T_val_error, x9
     TSTG xzr, T_val_exc, x9
-    bl _expr_assign
+    bl _lang_expr_assign
     TLDG x9, T_val_error
     cbz x9, 9f
     mov x0, x19
     mov x1, x20
-    bl _blade_report
+    bl _view_blade_report
 9:  LEAVE
 
-// void _blade_report(expr_ptr, expr_len) — "Blade: <error> in: <expr>" on stderr
-FN _blade_report
+// void _view_blade_report(expr_ptr, expr_len) — "Blade: <error> in: <expr>" on stderr
+FN _view_blade_report
     ENTER
     mov x19, x0
     mov x20, x1
     mov x0, #2
     LSTR x1, "Blade: "
     mov x2, #7
-    bl _write_all
+    bl _core_write_all
     TLDG x21, T_val_error
     mov x0, x21
-    bl _str_len
+    bl _core_str_len
     mov x2, x0
     mov x1, x21
     mov x0, #2
-    bl _write_all
+    bl _core_write_all
     mov x0, #2
     LSTR x1, " in: "
     mov x2, #5
-    bl _write_all
+    bl _core_write_all
     mov x0, #2
     mov x1, x19
     mov x2, x20
-    bl _write_all
+    bl _core_write_all
     mov x0, #2
     LSTR x1, "\n"
     mov x2, #1
-    bl _write_all
+    bl _core_write_all
     LEAVE
 
-// index _find_top_level(ptr, len, needle_cstr) — first match outside quotes
+// index _view_find_top_level(ptr, len, needle_cstr) — first match outside quotes
 // and outside (), [], {}; -1 if none
-FN _find_top_level
+FN _view_find_top_level
     ENTER
     mov x19, x0
     mov x20, x1
@@ -999,7 +1000,7 @@ FN _find_top_level
     add x0, x19, x22
     sub x1, x20, x22
     mov x2, x21
-    bl _slice_starts_cstr
+    bl _core_slice_starts_cstr
     cbz x0, 8f
     mov x0, x22
     LEAVE
@@ -1012,9 +1013,9 @@ FN _find_top_level
 9:  mov x0, #-1
     LEAVE
 
-// index _find_close_paren(start, end) — the ')' closing an already-open '(',
+// index _view_find_close_paren(start, end) — the ')' closing an already-open '(',
 // skipping quoted strings (with backslash escapes); -1 if none
-FN _find_close_paren
+FN _view_find_close_paren
     mov x2, x0
     mov x3, #1                      // depth
     mov w5, #0                      // open quote char, or 0
@@ -1054,8 +1055,8 @@ FN _find_close_paren
 // ---------------------------------------------------------------------------
 //  Directive parsing
 // ---------------------------------------------------------------------------
-// bool _is_word(c) — [A-Za-z0-9_] (PCRE \w); clobbers x1
-FN _is_word
+// bool _view_is_word(c) — [A-Za-z0-9_] (PCRE \w); clobbers x1
+FN _view_is_word
     sub w1, w0, #48
     cmp w1, #9
     b.ls 1f
@@ -1070,9 +1071,9 @@ FN _is_word
 1:  mov x0, #1
     ret
 
-// bool _cstr_eq_ci(cstr, ptr, len) — slice equals the lower-case cstr,
+// bool _view_cstr_eq_ci(cstr, ptr, len) — slice equals the lower-case cstr,
 // ignoring the slice's case
-FN _cstr_eq_ci
+FN _view_cstr_eq_ci
     mov x3, #0
 1:  ldrb w4, [x0, x3]
     cmp x3, x2
@@ -1093,10 +1094,10 @@ FN _cstr_eq_ci
 8:  mov x0, #0
     ret
 
-// entry _dir_parse(at, end) — the directive starting at '@', or 0 if this is
+// entry _view_dir_parse(at, end) — the directive starting at '@', or 0 if this is
 // not one. Blade's rule: '@' not preceded by a word character, then the
 // longest \w+ name, then optionally [ \t]* and a balanced (...). Fills _dir_tok.
-FN _dir_parse
+FN _view_dir_parse
     ENTER
     mov x19, x0
     mov x20, x1
@@ -1105,14 +1106,14 @@ FN _dir_parse
 1:  cmp x22, x20
     b.hs 2f
     ldrb w0, [x22]
-    bl _is_word
+    bl _view_is_word
     cbz x0, 2f
     add x22, x22, #1
     b 1b
 2:  sub x22, x22, x21               // name length
     cbz x22, 8f
     ldurb w0, [x19, #-1]            // \B@ — "a@b" is not a directive
-    bl _is_word
+    bl _view_is_word
     cbz x0, 3f
     mov x0, x19                     // ... unless '@' starts the file
     bl _view_file_of
@@ -1124,7 +1125,7 @@ FN _dir_parse
     ldr x0, [x23, #DIR_NAME]
     mov x1, x21
     mov x2, x22
-    bl _cstr_eq_ci
+    bl _view_cstr_eq_ci
     cbnz x0, 5f
     add x23, x23, #DIR_SIZE
     b 4b
@@ -1143,7 +1144,7 @@ FN _dir_parse
     b.ne 7f
     add x0, x25, #1
     mov x1, x20
-    bl _find_close_paren
+    bl _view_find_close_paren
     tbnz x0, #63, 7f
     add x26, x25, #1                // args
     mov x27, x0                     // args length
@@ -1170,7 +1171,7 @@ FN _dir_parse
     mov x0, x26
     mov x1, x27
     LSTR x2, ","
-    bl _find_top_level
+    bl _view_find_top_level
     tbnz x0, #63, 73f
     mov x24, x25
 73: TLA x9, T_dir_tok
@@ -1186,10 +1187,10 @@ FN _dir_parse
 8:  mov x0, #0
     LEAVE
 
-// at _dir_find_end(ptr, end) — the next MID or CLOSE directive at nesting
+// at _view_dir_find_end(ptr, end) — the next MID or CLOSE directive at nesting
 // depth 0 (nested blocks, comments and raw blocks are stepped over), or 0.
 // _dir_tok describes it.
-FN _dir_find_end
+FN _view_dir_find_end
     ENTER
     mov x19, x0
     mov x20, x1
@@ -1206,12 +1207,12 @@ FN _dir_find_end
 20: mov x0, x19                     // {{-- comment --}}
     sub x1, x20, x19
     LSTR x2, "{{--"
-    bl _slice_starts_cstr
+    bl _core_slice_starts_cstr
     cbz x0, 21b
     add x0, x19, #4
     sub x1, x20, x0
     LSTR x2, "--}}"
-    bl _mem_find_cstr
+    bl _core_mem_find_cstr
     tbnz x0, #63, 9f
     add x19, x19, x0
     add x19, x19, #8
@@ -1226,7 +1227,7 @@ FN _dir_find_end
     b 1b
 31: mov x0, x19
     mov x1, x20
-    bl _dir_parse
+    bl _view_dir_parse
     cbz x0, 21b
     TLA x9, T_dir_tok
     ldr x10, [x9, #DT_KIND]
@@ -1251,11 +1252,11 @@ FN _dir_find_end
     mov x0, x22
     sub x1, x20, x22
     mov x2, x23
-    bl _mem_find_cstr
+    bl _core_mem_find_cstr
     tbnz x0, #63, 9f
     add x22, x22, x0
     mov x0, x23
-    bl _str_len
+    bl _core_str_len
     add x22, x22, x0
 39: mov x19, x22
     b 1b
@@ -1264,15 +1265,15 @@ FN _dir_find_end
 9:  mov x0, #0
     LEAVE
 
-// at _dir_skip_block(ptr, end) — the CLOSE directive ending the block whose
+// at _view_dir_skip_block(ptr, end) — the CLOSE directive ending the block whose
 // body starts at ptr (depth-0 MIDs are passed over), or 0. _dir_tok describes it.
-FN _dir_skip_block
+FN _view_dir_skip_block
     ENTER
     mov x19, x0
     mov x20, x1
 1:  mov x0, x19
     mov x1, x20
-    bl _dir_find_end
+    bl _view_dir_find_end
     cbz x0, 9f
     TLA x9, T_dir_tok
     ldr x10, [x9, #DT_KIND]
@@ -1282,20 +1283,20 @@ FN _dir_skip_block
     b 1b
 9:  LEAVE
 
-// cursor _tok_next(end) — after the parsed directive, and the one newline
+// cursor _view_tok_next(end) — after the parsed directive, and the one newline
 // PHP's "?>" swallows
-FN _tok_next
+FN _view_tok_next
     mov x1, x0
     TLA x9, T_dir_tok
     ldr x0, [x9, #DT_AFTER]
-    b _skip_nl
+    b _view_skip_nl
 
 // ---------------------------------------------------------------------------
-//  The control stack — running loops and @switch blocks. Each _render owns
+//  The control stack — running loops and @switch blocks. Each _view_render owns
 //  the entries from _ctl_base up, so @break can't escape an @include.
 // ---------------------------------------------------------------------------
-// entry _ctl_push() — a zeroed entry, or 0 when full
-FN _ctl_push
+// entry _view_ctl_push() — a zeroed entry, or 0 when full
+FN _view_ctl_push
     TLDG x9, T_ctl_top
     cmp x9, #MAX_CTL
     b.hs 8f
@@ -1313,8 +1314,8 @@ FN _ctl_push
 8:  mov x0, #0
     ret
 
-// entry _ctl_peek() — the innermost entry of this render, or 0
-FN _ctl_peek
+// entry _view_ctl_peek() — the innermost entry of this render, or 0
+FN _view_ctl_peek
     TLDG x9, T_ctl_top
     TLDG x10, T_ctl_base
     cmp x9, x10
@@ -1327,11 +1328,11 @@ FN _ctl_peek
 8:  mov x0, #0
     ret
 
-// cursor _ctl_pop_exit() — leave the innermost construct: pop it (a foreach
+// cursor _view_ctl_pop_exit() — leave the innermost construct: pop it (a foreach
 // also pops its $loop) and return its CT_AFTER
-FN _ctl_pop_exit
+FN _view_ctl_pop_exit
     ENTER
-    bl _ctl_peek
+    bl _view_ctl_peek
     cbz x0, 8f
     mov x19, x0
     TLDG x9, T_ctl_top
@@ -1346,7 +1347,7 @@ FN _ctl_pop_exit
     TSTG x9, T_current_loop, x10
     LSTR x0, "loop"
     mov x1, #4
-    bl _var_slot
+    bl _lang_var_slot
     ldr x9, [x20, #LOOP_PARENT]
     cbz x9, 4f
     mov x10, #V_OBJECT
@@ -1361,10 +1362,10 @@ FN _ctl_pop_exit
 8:  mov x0, #0
     LEAVE
 
-// cursor _ctl_advance(entry) — end of one pass through a loop body (the
+// cursor _view_ctl_advance(entry) — end of one pass through a loop body (the
 // closing directive, or @continue): start the next pass, or leave the loop.
 // The entry must be the innermost one.
-FN _ctl_advance
+FN _view_ctl_advance
     ENTER
     mov x19, x0
     ldr x9, [x19, #CT_INDEX]
@@ -1378,24 +1379,24 @@ FN _ctl_advance
     cmp x9, #CT_FOREACH
     b.ne 2f
     mov x0, x19
-    bl _foreach_step
+    bl _view_foreach_step
     b 7f
 2:  cmp x9, #CT_FOR
     b.ne 3f
     ldp x0, x1, [x19, #CT_P2]       // for: the step expressions
-    bl _eval_list
+    bl _view_eval_list
 3:  ldp x0, x1, [x19, #CT_P1]       // for/while: the condition
-    bl _eval_list
-    bl _val_truthy
+    bl _view_eval_list
+    bl _core_val_truthy
 7:  cbz x0, 8f
     ldr x0, [x19, #CT_BODY]
     LEAVE
-8:  bl _ctl_pop_exit
+8:  bl _view_ctl_pop_exit
     LEAVE
 
-// bool _foreach_step(entry) — bind the targets and $loop for iteration
+// bool _view_foreach_step(entry) — bind the targets and $loop for iteration
 // CT_INDEX; false when the collection is exhausted
-FN _foreach_step
+FN _view_foreach_step
     ENTER
     mov x19, x0
     ldr x28, [x19, #CT_INDEX]
@@ -1417,12 +1418,12 @@ FN _foreach_step
     ldr x2, [x25, #ENT_KEY + SLOT_T]
     ldr x3, [x25, #ENT_KEY + SLOT_A]
     ldr x4, [x25, #ENT_KEY + SLOT_B]
-    bl _blade_assign
+    bl _view_blade_assign
 2:  ldp x0, x1, [x19, #CT_P2]
     ldr x2, [x25, #ENT_VAL + SLOT_T]
     ldr x3, [x25, #ENT_VAL + SLOT_A]
     ldr x4, [x25, #ENT_VAL + SLOT_B]
-    bl _blade_assign
+    bl _view_blade_assign
     b 5f
 3:  ldr x10, [x19, #CT_COLL + 8]    // table row
     ldr x11, [x10, #COLL_COUNT]
@@ -1433,7 +1434,7 @@ FN _foreach_step
     mov x2, #V_INT
     mov x3, x28
     mov x4, #0
-    bl _blade_assign
+    bl _view_blade_assign
 4:  ldr x10, [x19, #CT_COLL + 8]
     ldr x11, [x10, #COLL_NFIELDS]
     ldr x12, [x10, #COLL_ROWS]
@@ -1442,12 +1443,12 @@ FN _foreach_step
     mov x3, x10
     mov x2, #V_ROW
     ldp x0, x1, [x19, #CT_P2]
-    bl _blade_assign
+    bl _view_blade_assign
 5:  ldr x27, [x19, #CT_LOOP]        // $loop = $__env->getLastLoop()
     str x28, [x27, #LOOP_INDEX]
     LSTR x0, "loop"
     mov x1, #4
-    bl _var_slot
+    bl _lang_var_slot
     mov x9, #V_OBJECT
     mov x10, #OBJ_LOOP
     stp x9, x10, [x0]
@@ -1457,9 +1458,9 @@ FN _foreach_step
 8:  mov x0, #0
     LEAVE
 
-// (t, a, b) _eval_list(ptr, len) — PHP's comma list in a for(;;) clause:
+// (t, a, b) _view_eval_list(ptr, len) — PHP's comma list in a for(;;) clause:
 // evaluate each expression, return the last value; true when empty
-FN _eval_list
+FN _view_eval_list
     ENTER
     mov x19, x0
     mov x20, x1
@@ -1468,18 +1469,18 @@ FN _eval_list
     mov x23, #0
 1:  mov x0, x19
     mov x1, x20
-    bl _trim
+    bl _core_trim
     cbz x1, 9f
     mov x0, x19
     mov x1, x20
     LSTR x2, ","
-    bl _find_top_level
+    bl _view_find_top_level
     mov x24, x0
     tbz x24, #63, 2f
     mov x24, x20
 2:  mov x0, x19
     mov x1, x24
-    bl _blade_eval
+    bl _view_blade_eval
     mov x21, x0
     mov x22, x1
     mov x23, x2
@@ -1497,8 +1498,8 @@ FN _eval_list
 // ---------------------------------------------------------------------------
 //  The renderer
 // ---------------------------------------------------------------------------
-// void _render(ptr, len)
-FN _render
+// void _view_render(ptr, len)
+FN _view_render
     ENTER
     TLDG x28, T_ctl_base              // this render's control-stack frame
     TLDG x9, T_ctl_top
@@ -1530,7 +1531,7 @@ Lr_loop:
     b.eq 3f
     mov x0, x19
     sub x1, x21, x19
-    bl _echo
+    bl _http_echo
     mov x19, x21
     b Lr_loop
 3:  ldrb w9, [x19]
@@ -1547,7 +1548,7 @@ Lr_comment:
     add x0, x19, #4
     sub x1, x20, x0
     LSTR x2, "--}}"
-    bl _mem_find_cstr
+    bl _core_mem_find_cstr
     tbnz x0, #63, Lr_done
     add x19, x19, #8
     add x19, x19, x0
@@ -1558,15 +1559,15 @@ Lr_echo:
     mov x0, x21
     sub x1, x20, x21
     LSTR x2, "}}"
-    bl _mem_find_cstr
+    bl _core_mem_find_cstr
     tbnz x0, #63, Lr_literal1
     mov x22, x0
     mov x0, x21
     mov x1, x22
-    bl _blade_eval
+    bl _view_blade_eval
     cmn x0, #1                      // failed: output nothing
     b.eq 4f
-    bl _echo_value_e                // e(): Htmlable values are not escaped
+    bl _view_echo_value_e                // e(): Htmlable values are not escaped
 4:  add x19, x21, x22
     add x19, x19, #2
     TSTG x19, T_last_tag_end, x9
@@ -1577,16 +1578,16 @@ Lr_raw:
     mov x0, x21
     sub x1, x20, x21
     LSTR x2, "!!}"
-    bl _mem_find_cstr
+    bl _core_mem_find_cstr
     tbnz x0, #63, Lr_literal1
     mov x22, x0
     mov x0, x21
     mov x1, x22
-    bl _blade_eval
+    bl _view_blade_eval
     cmn x0, #1
     b.eq 4f
-    bl _val_to_str
-    bl _echo
+    bl _core_val_to_str
+    bl _http_echo
 4:  add x19, x21, x22
     add x19, x19, #3
     TSTG x19, T_last_tag_end, x9
@@ -1595,7 +1596,7 @@ Lr_raw:
 Lr_tag:                             // <x-component> / <x-slot> (Components.arm64.s)
     mov x0, x19
     mov x1, x20
-    bl _comp_tag
+    bl _view_comp_tag
     cbz x0, Lr_literal1
     mov x19, x0
     b Lr_loop
@@ -1603,7 +1604,7 @@ Lr_tag:                             // <x-component> / <x-slot> (Components.arm6
 Lr_literal1:
     mov x0, x19
     mov x1, #1
-    bl _echo
+    bl _http_echo
     add x19, x19, #1
     b Lr_loop
 
@@ -1612,7 +1613,7 @@ Lr_at:
     AT "@{{", Lr_atbrace
     mov x0, x19
     mov x1, x20
-    bl _dir_parse
+    bl _view_dir_parse
     cbz x0, Lr_literal1
     ldr x23, [x0, #DIR_HANDLER]     // cursor handler(at, end)
     TLA x9, T_dir_tok
@@ -1628,7 +1629,7 @@ Lr_at:
     cmp x10, x19
     b.hi 1f
     mov x22, x10
-1:  LA x9, _bd_extends              // (@extends compiles to nothing)
+1:  LA x9, _view_bd_extends              // (@extends compiles to nothing)
     cmp x23, x9
     b.eq Lr_loop
     TSTG x22, T_last_tag_end, x9
@@ -1637,21 +1638,21 @@ Lr_at:
 Lr_atat:
     add x0, x19, #1
     mov x1, #1
-    bl _echo
+    bl _http_echo
     add x19, x19, #2
     b Lr_loop
 
 Lr_atbrace:                         // @{{ => literal "{{"
     add x0, x19, #1
     mov x1, #2
-    bl _echo
+    bl _http_echo
     add x19, x19, #3
     b Lr_loop
 
 Lr_done:
-1:  bl _ctl_peek                    // unwind constructs left open
+1:  bl _view_ctl_peek                    // unwind constructs left open
     cbz x0, 2f
-    bl _ctl_pop_exit
+    bl _view_ctl_pop_exit
     b 1b
 2:  TSTG x28, T_ctl_base, x9
     TLA x9, T_view_depth
@@ -1662,17 +1663,17 @@ Lr_done:
 
 // ---------------------------------------------------------------------------
 //  Directive handlers: cursor handler(at, end), the directive in _dir_tok.
-//  Statement directives compile to <?php ... ?>, so most end in _tok_next.
+//  Statement directives compile to <?php ... ?>, so most end in _view_tok_next.
 // ---------------------------------------------------------------------------
 // @endif @endunless @endisset @endempty @endenv @endproduction @endforelse
 // @endonce — nothing left to do
-FN _bd_end
+FN _view_bd_end
     mov x0, x1
-    b _tok_next
+    b _view_tok_next
 
-// cursor _if_tail(cond, end) — the rest of an @if-like directive: run the
+// cursor _view_if_tail(cond, end) — the rest of an @if-like directive: run the
 // body, or jump to the first @elseif that holds, the @else, or past the end
-FN _if_tail
+FN _view_if_tail
     ENTER
     mov x20, x1
     TLA x9, T_dir_tok
@@ -1680,11 +1681,11 @@ FN _if_tail
     cbz x0, 1f
     mov x0, x19
     mov x1, x20
-    bl _skip_nl
+    bl _view_skip_nl
     LEAVE
 1:  mov x0, x19
     mov x1, x20
-    bl _dir_find_end
+    bl _view_dir_find_end
     cbz x0, 8f
     TLA x9, T_dir_tok
     ldr x19, [x9, #DT_AFTER]
@@ -1700,7 +1701,7 @@ FN _if_tail
     blr x14
     cbz x0, 1b
     b 7f
-2:  LA x13, _bd_else
+2:  LA x13, _view_bd_else
     cmp x12, x13
     b.ne 1b
     ldr x10, [x9, #DT_NLEN]
@@ -1709,46 +1710,46 @@ FN _if_tail
     ldr x0, [x9, #DT_ARGS]          // "elseif"
     ldr x1, [x9, #DT_ALEN]
     cbz x0, 1b
-    bl _blade_eval
-    bl _val_truthy
+    bl _view_blade_eval
+    bl _core_val_truthy
     cbz x0, 1b
 7:  mov x0, x19
     mov x1, x20
-    bl _skip_nl
+    bl _view_skip_nl
     LEAVE
 8:  mov x0, x20
     LEAVE
 
 // @if(cond)
-FN _bd_if
+FN _view_bd_if
     ENTER
     mov x20, x1
     TLA x9, T_dir_tok
     ldr x0, [x9, #DT_ARGS]
     ldr x1, [x9, #DT_ALEN]
-    bl _blade_eval
-    bl _val_truthy
+    bl _view_blade_eval
+    bl _core_val_truthy
     mov x1, x20
-    bl _if_tail
+    bl _view_if_tail
     LEAVE
 
 // @unless(cond)
-FN _bd_unless
+FN _view_bd_unless
     ENTER
     mov x20, x1
     TLA x9, T_dir_tok
     ldr x0, [x9, #DT_ARGS]
     ldr x1, [x9, #DT_ALEN]
-    bl _blade_eval
-    bl _val_truthy
+    bl _view_blade_eval
+    bl _core_val_truthy
     eor x0, x0, #1
     mov x1, x20
-    bl _if_tail
+    bl _view_if_tail
     LEAVE
 
 // @isset(...) / @empty(...) — the name and its (...) are already the PHP
 // expression isset(...) / empty(...)
-FN _bd_isset
+FN _view_bd_isset
     ENTER
     mov x20, x1
     TLA x9, T_dir_tok
@@ -1762,27 +1763,27 @@ FN _bd_isset
     add x1, x10, x11
     add x1, x1, #1
     sub x1, x1, x0
-    bl _blade_eval
-    bl _val_truthy
+    bl _view_blade_eval
+    bl _core_val_truthy
 1:  mov x1, x20
-    bl _if_tail
+    bl _view_if_tail
     LEAVE
 
 // @empty(x) is a conditional; a bare @empty ends a @forelse body
-FN _bd_empty
+FN _view_bd_empty
     TLA x9, T_dir_tok
     ldr x10, [x9, #DT_ARGS]
     cbnz x10, _bd_isset_tramp
-    b _bd_loop_end
+    b _view_bd_loop_end
 _bd_isset_tramp:
-    b _bd_isset
+    b _view_bd_isset
 
 // @env('local') / @env(['local', 'staging']) / @env('a', 'b') —
 // app()->environment(...): does APP_ENV equal any of them
-FN _bd_env
+FN _view_bd_env
     ENTER
     mov x20, x1
-    bl _app_env
+    bl _view_app_env
     mov x21, x0
     mov x22, x1
     TLA x9, T_dir_tok
@@ -1793,18 +1794,18 @@ FN _bd_env
 1:  mov x0, x23
     mov x1, x24
     LSTR x2, ","
-    bl _find_top_level
+    bl _view_find_top_level
     mov x26, x0
     tbz x26, #63, 2f
     mov x26, x24
 2:  mov x0, x23
     mov x1, x26
-    bl _blade_eval
+    bl _view_blade_eval
     cmp x0, #V_STR
     b.ne 4f
     mov x3, x21
     mov x4, x22
-    bl _slice_eq
+    bl _view_slice_eq
     orr x25, x25, x0
     b 6f
 4:  cmp x0, #V_ARRAY
@@ -1819,7 +1820,7 @@ FN _bd_env
     ldr x2, [x27, #ENT_VAL + SLOT_B]
     mov x3, x21
     mov x4, x22
-    bl _slice_eq
+    bl _view_slice_eq
     orr x25, x25, x0
 51: add x27, x27, #ENT_SIZE
     sub x28, x28, #1
@@ -1832,57 +1833,57 @@ FN _bd_env
     b 1b
 9:  mov x0, x25
     mov x1, x20
-    bl _if_tail
+    bl _view_if_tail
     LEAVE
 
 // @production — app()->environment('production')
-FN _bd_production
+FN _view_bd_production
     ENTER
     mov x20, x1
-    bl _app_env
+    bl _view_app_env
     mov x3, x0
     mov x4, x1
     LSTR x1, "production"
     mov x2, #10
-    bl _slice_eq
+    bl _view_slice_eq
     mov x1, x20
-    bl _if_tail
+    bl _view_if_tail
     LEAVE
 
-// (ptr, len) _app_env() — APP_ENV, "production" when unset
-FN _app_env
+// (ptr, len) _view_app_env() — APP_ENV, "production" when unset
+FN _view_app_env
     stp x29, x30, [sp, #-16]!
     mov x29, sp
     LSTR x0, "APP_ENV"
-    bl _env
+    bl _dotenv_env
     cbnz x0, 1f
     LSTR x0, "production"
     mov x1, #10
 1:  ldp x29, x30, [sp], #16
     ret
 
-// bool _slice_eq(_, p1, l1, p2, l2) — x0 ignored (so a V_STR value's
+// bool _view_slice_eq(_, p1, l1, p2, l2) — x0 ignored (so a V_STR value's
 // (t, a, b) can be passed straight through)
-FN _slice_eq
+FN _view_slice_eq
     cmp x2, x4
     b.ne 8f
     mov x0, x1
     mov x1, x3
-    b _mem_eq
+    b _core_mem_eq
 8:  mov x0, #0
     ret
 
 // @elseif / @else reached from a branch that ran: skip to the block's end
-FN _bd_else
+FN _view_bd_else
     ENTER
     mov x20, x1
     TLA x9, T_dir_tok
     ldr x0, [x9, #DT_AFTER]
     mov x1, x20
-    bl _dir_skip_block
+    bl _view_dir_skip_block
     cbz x0, 8f
     mov x0, x20
-    bl _tok_next
+    bl _view_tok_next
     LEAVE
 8:  mov x0, x20
     LEAVE
@@ -1890,7 +1891,7 @@ FN _bd_else
 // @switch(x) — compiled as "switch(x):" with the text up to the first @case
 // inside the PHP tag, so that text never prints. Jumps to the matching @case
 // (loose ==, in order), else @default, else past @endswitch.
-FN _bd_switch
+FN _view_bd_switch
     ENTER
     sub sp, sp, #32
     mov x20, x1
@@ -1898,14 +1899,14 @@ FN _bd_switch
     ldr x0, [x9, #DT_ARGS]
     ldr x1, [x9, #DT_ALEN]
     ldr x19, [x9, #DT_AFTER]
-    bl _blade_eval
+    bl _view_blade_eval
     stp x0, x1, [sp]                // the subject
     str x2, [sp, #16]
     mov x21, #0                     // matching case: body start
     mov x22, #0                     // @default: body start
 1:  mov x0, x19
     mov x1, x20
-    bl _dir_find_end
+    bl _view_dir_find_end
     cbz x0, 8f
     mov x23, x0
     TLA x9, T_dir_tok
@@ -1915,7 +1916,7 @@ FN _bd_switch
     b.eq 5f
     ldr x11, [x9, #DT_ENTRY]
     ldr x12, [x11, #DIR_HANDLER]
-    LA x13, _bd_case
+    LA x13, _view_bd_case
     cmp x12, x13
     b.ne 1b
     cbnz x21, 1b                    // matched already: just find the end
@@ -1925,35 +1926,35 @@ FN _bd_switch
     ldr x0, [x9, #DT_ARGS]
     ldr x1, [x9, #DT_ALEN]
     cbz x0, 1b
-    bl _blade_eval
+    bl _view_blade_eval
     mov x3, x0
     mov x4, x1
     mov x5, x2
     ldp x0, x1, [sp]
     ldr x2, [sp, #16]
-    bl _val_loose_eq
+    bl _core_val_loose_eq
     cbz x0, 1b
     mov x0, x19
     mov x1, x20
-    bl _skip_nl
+    bl _view_skip_nl
     mov x21, x0
     b 1b
 3:  cbnz x22, 1b
     mov x0, x19
     mov x1, x20
-    bl _skip_nl
+    bl _view_skip_nl
     mov x22, x0
     b 1b
 5:  mov x0, x19                     // x23 = @endswitch
     mov x1, x20
-    bl _skip_nl
+    bl _view_skip_nl
     mov x24, x0
     cbnz x21, 6f
     mov x21, x22
     cbnz x21, 6f
     mov x0, x24
     b 9f
-6:  bl _ctl_push
+6:  bl _view_ctl_push
     cbz x0, 7f
     mov x9, #CT_SWITCH
     str x9, [x0, #CT_KIND]
@@ -1966,16 +1967,16 @@ FN _bd_switch
     b 9b
 
 // @case / @default reached by falling through
-FN _bd_case
+FN _view_bd_case
     mov x0, x1
-    b _tok_next
+    b _view_tok_next
 
 // @endswitch
-FN _bd_endswitch
+FN _view_bd_endswitch
     ENTER
     mov x19, x0
     mov x20, x1
-    bl _ctl_peek
+    bl _view_ctl_peek
     cbz x0, 1f
     ldr x9, [x0, #CT_KIND]
     cmp x9, #CT_SWITCH
@@ -1983,84 +1984,84 @@ FN _bd_endswitch
     ldr x9, [x0, #CT_CLOSE]
     cmp x9, x19
     b.ne 1f
-    bl _ctl_pop_exit
+    bl _view_ctl_pop_exit
 1:  mov x0, x20
-    bl _tok_next
+    bl _view_tok_next
     LEAVE
 
 // @break / @break(cond) — leave the innermost loop or @switch
-FN _bd_break
+FN _view_bd_break
     ENTER
     mov x20, x1
     TLA x9, T_dir_tok
     ldr x0, [x9, #DT_ARGS]
     ldr x1, [x9, #DT_ALEN]
     cbz x0, 1f
-    bl _blade_eval
-    bl _val_truthy
+    bl _view_blade_eval
+    bl _core_val_truthy
     cbz x0, 7f
-1:  bl _ctl_peek
+1:  bl _view_ctl_peek
     cbz x0, 7f
-    bl _ctl_pop_exit
+    bl _view_ctl_pop_exit
     LEAVE
 7:  mov x0, x20
-    bl _tok_next
+    bl _view_tok_next
     LEAVE
 
 // @continue / @continue(cond) — next pass of the innermost loop (PHP treats
 // a @switch as a loop here, so inside one it acts like @break)
-FN _bd_continue
+FN _view_bd_continue
     ENTER
     mov x20, x1
     TLA x9, T_dir_tok
     ldr x0, [x9, #DT_ARGS]
     ldr x1, [x9, #DT_ALEN]
     cbz x0, 1f
-    bl _blade_eval
-    bl _val_truthy
+    bl _view_blade_eval
+    bl _core_val_truthy
     cbz x0, 7f
-1:  bl _ctl_peek
+1:  bl _view_ctl_peek
     cbz x0, 7f
     ldr x9, [x0, #CT_KIND]
     cmp x9, #CT_SWITCH
     b.ne 2f
-    bl _ctl_pop_exit
+    bl _view_ctl_pop_exit
     LEAVE
-2:  bl _ctl_advance
+2:  bl _view_ctl_advance
     LEAVE
 7:  mov x0, x20
-    bl _tok_next
+    bl _view_tok_next
     LEAVE
 
 // @endforeach @endfor @endwhile, and a bare @empty in @forelse: if this is
 // the innermost loop's closing directive, take the next pass
-FN _bd_loop_end
+FN _view_bd_loop_end
     ENTER
     mov x19, x0
     mov x20, x1
-    bl _ctl_peek
+    bl _view_ctl_peek
     cbz x0, 1f
     ldr x9, [x0, #CT_CLOSE]
     cmp x9, x19
     b.ne 1f
-    bl _ctl_advance
+    bl _view_ctl_advance
     LEAVE
 1:  mov x0, x20
-    bl _tok_next
+    bl _view_tok_next
     LEAVE
 
 // @foreach(EXPR as $v) / (EXPR as $k => $v)
-FN _bd_foreach
+FN _view_bd_foreach
     mov x2, #0
-    b _foreach_begin
+    b _view_foreach_begin
 
 // @forelse(EXPR as ...) ... @empty ... @endforelse
-FN _bd_forelse
+FN _view_bd_forelse
     mov x2, #1
-    b _foreach_begin
+    b _view_foreach_begin
 
-// cursor _foreach_begin(at, end, is_forelse)
-FN _foreach_begin
+// cursor _view_foreach_begin(at, end, is_forelse)
+FN _view_foreach_begin
     ENTER
     mov x20, x1
     mov x26, x2
@@ -2069,12 +2070,12 @@ FN _foreach_begin
     ldr x22, [x9, #DT_ALEN]
     ldr x0, [x9, #DT_AFTER]
     mov x1, x20
-    bl _skip_nl
+    bl _view_skip_nl
     mov x23, x0                     // body
     mov x25, #0                     // forelse: after the bare @empty
     mov x27, #0                     // the bare @empty
 1:  mov x1, x20                     // find the end of the body
-    bl _dir_find_end
+    bl _view_dir_find_end
     cbz x0, 8f
     mov x24, x0
     TLA x9, T_dir_tok
@@ -2085,12 +2086,12 @@ FN _foreach_begin
     cbnz x27, 2f
     ldr x11, [x9, #DT_ENTRY]
     ldr x12, [x11, #DIR_HANDLER]
-    LA x13, _bd_empty
+    LA x13, _view_bd_empty
     cmp x12, x13
     b.ne 2f
     mov x27, x24
     mov x0, x20
-    bl _tok_next
+    bl _view_tok_next
     mov x25, x0
     b 1b
 2:  TLA x9, T_dir_tok
@@ -2099,9 +2100,9 @@ FN _foreach_begin
 3:  cbnz x27, 4f                    // CT_CLOSE: @empty if present, else the end
     mov x27, x24
 4:  mov x0, x20
-    bl _tok_next
+    bl _view_tok_next
     mov x28, x0                     // after the whole construct
-    bl _ctl_push
+    bl _view_ctl_push
     cbz x0, 8f
     mov x19, x0
     mov x9, #CT_FOREACH
@@ -2113,35 +2114,35 @@ FN _foreach_begin
     mov x0, x21                     // "EXPR as TARGETS"
     mov x1, x22
     LSTR x2, " as "
-    bl _find_top_level
+    bl _view_find_top_level
     tbnz x0, #63, 6f
     mov x24, x0
     add x0, x21, x24
     add x0, x0, #4
     sub x1, x22, x24
     sub x1, x1, #4
-    bl _trim
+    bl _core_trim
     mov x26, x0
     mov x27, x1
     LSTR x2, "=>"
-    bl _find_top_level
+    bl _view_find_top_level
     tbnz x0, #63, 41f
     mov x28, x0
     mov x0, x26
     mov x1, x28
-    bl _trim
+    bl _core_trim
     stp x0, x1, [x19, #CT_P1]       // $key
     add x0, x26, x28
     add x0, x0, #2
     sub x1, x27, x28
     sub x1, x1, #2
-    bl _trim
+    bl _core_trim
     stp x0, x1, [x19, #CT_P2]       // $value
     b 5f
 41: stp x26, x27, [x19, #CT_P2]
 5:  mov x0, x21                     // the collection
     mov x1, x24
-    bl _blade_eval
+    bl _view_blade_eval
     stp x0, x1, [x19, #CT_COLL]
     str x2, [x19, #CT_COLL + 16]
     mov x26, #-1                    // count, if countable
@@ -2149,10 +2150,10 @@ FN _foreach_begin
     b.eq 51f
     cmp x0, #V_TABLE
     b.ne 52f
-51: bl _val_count
+51: bl _core_val_count
     mov x26, x0
 52: mov x0, #LOOP_SIZE              // $__env->addLoop()
-    bl _arena_alloc
+    bl _core_arena_alloc
     cbz x0, 6f
     mov x27, x0
     TLDG x9, T_current_loop
@@ -2172,12 +2173,12 @@ FN _foreach_begin
     ldr x10, [x19, #CT_COLL + 8]
     str xzr, [x10, #ARR_OWNER]
 54: mov x0, x19
-    bl _foreach_step
+    bl _view_foreach_step
     cbz x0, 6f
     ldr x0, [x19, #CT_BODY]
     LEAVE
 6:  ldr x21, [x19, #CT_EMPTY]       // nothing to iterate
-    bl _ctl_pop_exit
+    bl _view_ctl_pop_exit
     cbz x21, 7f
     mov x0, x21                     // @forelse: run the @empty branch
 7:  LEAVE
@@ -2185,7 +2186,7 @@ FN _foreach_begin
     LEAVE
 
 // @for(init; cond; step)
-FN _bd_for
+FN _view_bd_for
     ENTER
     mov x20, x1
     TLA x9, T_dir_tok
@@ -2193,19 +2194,19 @@ FN _bd_for
     ldr x22, [x9, #DT_ALEN]
     ldr x0, [x9, #DT_AFTER]
     mov x1, x20
-    bl _skip_nl
+    bl _view_skip_nl
     mov x23, x0                     // body
     mov x1, x20
-    bl _dir_skip_block
+    bl _view_dir_skip_block
     cbz x0, 8f
     mov x24, x0                     // @endfor
     mov x0, x20
-    bl _tok_next
+    bl _view_tok_next
     mov x25, x0                     // after
     mov x0, x21
     mov x1, x22
     LSTR x2, ";"
-    bl _find_top_level
+    bl _view_find_top_level
     tbnz x0, #63, 7f
     mov x26, x0                     // init length
     add x27, x21, x26
@@ -2215,10 +2216,10 @@ FN _bd_for
     mov x0, x27
     mov x1, x28
     LSTR x2, ";"
-    bl _find_top_level
+    bl _view_find_top_level
     tbnz x0, #63, 7f
     mov x22, x0                     // cond length
-    bl _ctl_push
+    bl _view_ctl_push
     cbz x0, 7f
     mov x19, x0
     mov x9, #CT_FOR
@@ -2234,14 +2235,14 @@ FN _bd_for
     stp x0, x1, [x19, #CT_P2]
     mov x0, x21
     mov x1, x26
-    bl _eval_list                   // init
+    bl _view_eval_list                   // init
     ldp x0, x1, [x19, #CT_P1]
-    bl _eval_list
-    bl _val_truthy
+    bl _view_eval_list
+    bl _core_val_truthy
     cbz x0, 6f
     mov x0, x23
     LEAVE
-6:  bl _ctl_pop_exit
+6:  bl _view_ctl_pop_exit
     LEAVE
 7:  mov x0, x25                     // malformed: skip the loop
     LEAVE
@@ -2249,7 +2250,7 @@ FN _bd_for
     LEAVE
 
 // @while(cond)
-FN _bd_while
+FN _view_bd_while
     ENTER
     mov x20, x1
     TLA x9, T_dir_tok
@@ -2257,16 +2258,16 @@ FN _bd_while
     ldr x22, [x9, #DT_ALEN]
     ldr x0, [x9, #DT_AFTER]
     mov x1, x20
-    bl _skip_nl
+    bl _view_skip_nl
     mov x23, x0                     // body
     mov x1, x20
-    bl _dir_skip_block
+    bl _view_dir_skip_block
     cbz x0, 8f
     mov x24, x0                     // @endwhile
     mov x0, x20
-    bl _tok_next
+    bl _view_tok_next
     mov x25, x0                     // after
-    bl _ctl_push
+    bl _view_ctl_push
     cbz x0, 7f
     mov x19, x0
     mov x9, #CT_WHILE
@@ -2277,12 +2278,12 @@ FN _bd_while
     stp x21, x22, [x19, #CT_P1]
     mov x0, x21
     mov x1, x22
-    bl _eval_list
-    bl _val_truthy
+    bl _view_eval_list
+    bl _core_val_truthy
     cbz x0, 6f
     mov x0, x23
     LEAVE
-6:  bl _ctl_pop_exit
+6:  bl _view_ctl_pop_exit
     LEAVE
 7:  mov x0, x25
     LEAVE
@@ -2291,7 +2292,7 @@ FN _bd_while
 
 // @once ... @endonce / @once('id') — once per render, keyed by the
 // directive's place in its view file (Blade keys each compiled occurrence)
-FN _bd_once
+FN _view_bd_once
     ENTER
     mov x19, x0
     mov x20, x1
@@ -2299,24 +2300,24 @@ FN _bd_once
     ldr x0, [x9, #DT_ARGS]
     ldr x1, [x9, #DT_ALEN]
     cbz x0, 1f
-    bl _blade_eval
-    bl _val_to_str
-    bl _once_first_id
+    bl _view_blade_eval
+    bl _core_val_to_str
+    bl _view_once_first_id
     b 2f
 1:  mov x0, x19
-    bl _once_first_at
+    bl _view_once_first_at
 2:  cbz x0, 5f
     mov x0, x20
-    bl _tok_next
+    bl _view_tok_next
     LEAVE
 5:  TLA x9, T_dir_tok                 // rendered before: skip the block
     ldr x0, [x9, #DT_AFTER]
     mov x1, x20
-    bl _skip_past_block
+    bl _view_skip_past_block
     LEAVE
 
 // @checked(c) @selected(c) @disabled(c) @readonly(c) @required(c)
-FN _bd_attr
+FN _view_bd_attr
     ENTER
     mov x20, x1
     TLA x9, T_dir_tok
@@ -2324,29 +2325,29 @@ FN _bd_attr
     ldr x0, [x9, #DT_ARGS]
     ldr x1, [x9, #DT_ALEN]
     cbz x0, 8f
-    bl _blade_eval
-    bl _val_truthy
+    bl _view_blade_eval
+    bl _core_val_truthy
     cbz x0, 8f
     ldr x0, [x21, #DIR_NAME]
-    bl _echo_cstr
+    bl _http_echo_cstr
 8:  mov x0, x20
-    bl _tok_next
+    bl _view_tok_next
     LEAVE
 
 // @class([...]) => class="..." (Arr::toCssClasses)
-FN _bd_class
+FN _view_bd_class
     mov x2, #0
-    b _css_list
+    b _view_css_list
 
 // @style([...]) => style="...;" (Arr::toCssStyles)
-FN _bd_style
+FN _view_bd_style
     mov x2, #1
-    b _css_list
+    b _view_css_list
 
-// cursor _css_list(at, end, is_style). Int keys always contribute their
+// cursor _view_css_list(at, end, is_style). Int keys always contribute their
 // value, string keys contribute themselves when their value is truthy.
 // Compiles to attr="<?php echo ...; ?>", so no newline is eaten.
-FN _css_list
+FN _view_css_list
     ENTER
     mov x21, x2
     TLA x9, T_dir_tok
@@ -2354,14 +2355,14 @@ FN _css_list
     ldr x0, [x9, #DT_ARGS]
     ldr x1, [x9, #DT_ALEN]
     cbz x0, 9f
-    bl _blade_eval
+    bl _view_blade_eval
     mov x23, x0
     mov x24, x1
     mov x25, x2
     LA x0, l_class_open
     cbz x21, 1f
     LA x0, l_style_open
-1:  bl _echo_cstr
+1:  bl _http_echo_cstr
     mov x26, #1                     // first item
     cmp x23, #V_ARRAY
     b.ne 20f
@@ -2374,15 +2375,15 @@ FN _css_list
     ldr x2, [x27, #ENT_VAL + SLOT_B]
     cmp x9, #V_INT
     b.ne 4f
-    bl _val_to_str
+    bl _core_val_to_str
     b 5f
-4:  bl _val_truthy
+4:  bl _core_val_truthy
     cbz x0, 6f
     ldr x0, [x27, #ENT_KEY + SLOT_A]
     ldr x1, [x27, #ENT_KEY + SLOT_B]
 5:  mov x2, x21
     mov x3, x26
-    bl _css_item
+    bl _view_css_item
     mov x26, #0
 6:  add x27, x27, #ENT_SIZE
     sub x28, x28, #1
@@ -2394,25 +2395,25 @@ FN _css_list
     mov x0, x23
     mov x1, x24
     mov x2, x25
-    bl _val_to_str
+    bl _core_val_to_str
     mov x2, x21
     mov x3, x26
-    bl _css_item
+    bl _view_css_item
 8:  LA x0, l_dquote
-    bl _echo_cstr
+    bl _http_echo_cstr
 9:  mov x0, x19
     LEAVE
 
-// void _css_item(ptr, len, is_style, first) — " " between items; a style
+// void _view_css_item(ptr, len, is_style, first) — " " between items; a style
 // gets its trailing ';'s replaced by one
-FN _css_item
+FN _view_css_item
     ENTER
     mov x19, x0
     mov x20, x1
     mov x21, x2
     cbnz x3, 1f
     LSTR x0, " "
-    bl _echo_cstr
+    bl _http_echo_cstr
 1:  cbz x21, 3f
 2:  cbz x20, 3f
     sub x9, x20, #1
@@ -2423,17 +2424,17 @@ FN _css_item
     b 2b
 3:  mov x0, x19
     mov x1, x20
-    bl _echo
+    bl _http_echo
     cbz x21, 9f
     LSTR x0, ";"
-    bl _echo_cstr
+    bl _http_echo_cstr
 9:  LEAVE
 
 // @json(x) — compiles to json_encode(parts...) after a plain explode(',')
 // of the arguments: one part gets JSON_HEX_TAG|APOS|AMP|QUOT; with commas
 // the parts are re-joined as the call's arguments (so an array literal
 // with commas ends up with flags 512, or none: default escaping).
-FN _bd_json
+FN _view_bd_json
     ENTER
     mov x20, x1
     TLA x9, T_dir_tok
@@ -2443,16 +2444,16 @@ FN _bd_json
     mov x0, x21
     mov x1, x22
     mov w2, #44
-    bl _mem_chr
+    bl _core_mem_chr
     tbz x0, #63, 5f
     mov x0, x21                     // no comma
     mov x1, x22
-    bl _blade_eval
+    bl _view_blade_eval
     cmn x0, #1
     b.eq 9f
-    bl _val_json
-    bl _json_hex
-    bl _echo
+    bl _core_val_json
+    bl _view_json_hex
+    bl _http_echo
     b 9f
 5:  mov x23, x0                     // first comma
     add x0, x21, x23
@@ -2460,7 +2461,7 @@ FN _bd_json
     sub x1, x22, x23
     sub x1, x1, #1
     mov w2, #44
-    bl _mem_chr
+    bl _core_mem_chr
     mov x26, #0                     // append ",512"?
     tbz x0, #63, 6f
     mov x24, x22                    // two parts: json_encode(p0, p1, 512)
@@ -2471,45 +2472,45 @@ FN _bd_json
     add x0, x21, x24
     sub x1, x22, x24
     mov w2, #44
-    bl _mem_chr
+    bl _core_mem_chr
     add x9, x24, x0                 // a 4th part is dropped
     tst x0, x0
     csel x24, x9, x22, ge
 7:  add x0, x24, #20
-    bl _arena_alloc
+    bl _core_arena_alloc
     cbz x0, 9f
     mov x25, x0
     LSTR x1, "json_encode("
-    bl _buf_cstr
+    bl _core_buf_cstr
     mov x1, x21
     mov x2, x24
-    bl _mem_copy
+    bl _core_mem_copy
     cbz x26, 71f
     LSTR x1, ",512"
-    bl _buf_cstr
+    bl _core_buf_cstr
 71: LSTR x1, ")"
-    bl _buf_cstr
+    bl _core_buf_cstr
     sub x1, x0, x25
     mov x0, x25
-    bl _blade_eval
+    bl _view_blade_eval
     cmn x0, #1
     b.eq 9f
-    bl _val_to_str
-    bl _echo
+    bl _core_val_to_str
+    bl _http_echo
 9:  mov x0, x20
-    bl _tok_next
+    bl _view_tok_next
     LEAVE
 
-// (ptr, len) _json_hex(ptr, len) — JSON_HEX_TAG|APOS|AMP|QUOT applied to
+// (ptr, len) _view_json_hex(ptr, len) — JSON_HEX_TAG|APOS|AMP|QUOT applied to
 // json_encode output: < > ' & and \" become < > ' & "
-FN _json_hex
+FN _view_json_hex
     ENTER
     mov x19, x0
     mov x20, x1
     mov x9, #6
     mul x0, x1, x9
     add x0, x0, #1
-    bl _arena_alloc
+    bl _core_arena_alloc
     cbz x0, 9f
     mov x21, x0
     mov x22, x0
@@ -2560,7 +2561,7 @@ FN _json_hex
     LEAVE
 
 // @php(expr) — evaluate, discard. @php ... @endphp — run the statements.
-FN _bd_php
+FN _view_bd_php
     ENTER
     mov x19, x0
     mov x20, x1
@@ -2569,39 +2570,39 @@ FN _bd_php
     ldr x0, [x9, #DT_ARGS]
     ldr x1, [x9, #DT_ALEN]
     cbz x0, 2f
-    bl _blade_eval
+    bl _view_blade_eval
     mov x0, x20
-    bl _tok_next
+    bl _view_tok_next
     LEAVE
 2:  mov x0, x21
     sub x1, x20, x21
     LSTR x2, "@endphp"
-    bl _mem_find_cstr
+    bl _core_mem_find_cstr
     tbnz x0, #63, 8f
     mov x22, x0
     mov x0, x21
     mov x1, x22
-    bl _blade_exec
+    bl _view_blade_exec
     add x0, x21, x22
     add x0, x0, #7
     mov x1, x20
-    bl _skip_nl
+    bl _view_skip_nl
     LEAVE
 8:  mov x0, x19                     // no @endphp: plain text
-    bl _bd_literal
+    bl _view_bd_literal
     LEAVE
 
-// cursor _bd_literal(at) — print the '@' as text
-FN _bd_literal
+// cursor _view_bd_literal(at) — print the '@' as text
+FN _view_bd_literal
     ENTER
     mov x19, x0
     mov x1, #1
-    bl _echo
+    bl _http_echo
     add x0, x19, #1
     LEAVE
 
 // @verbatim ... @endverbatim => the contents, raw
-FN _bd_verbatim
+FN _view_bd_verbatim
     ENTER
     mov x19, x0
     mov x20, x1
@@ -2609,12 +2610,12 @@ FN _bd_verbatim
     mov x0, x21
     sub x1, x20, x21
     LSTR x2, "@endverbatim"
-    bl _mem_find_cstr
+    bl _core_mem_find_cstr
     tbnz x0, #63, 8f
     mov x22, x0
     mov x0, x21
     mov x1, x22
-    bl _echo
+    bl _http_echo
     add x0, x21, x22
     add x0, x0, #12
     LEAVE
@@ -2622,28 +2623,28 @@ FN _bd_verbatim
     LEAVE
 
 // --- directive arguments ---------------------------------------------------
-// ARR* _dir_args() — the directive's (...) evaluated as a PHP argument list
+// ARR* _view_dir_args() — the directive's (...) evaluated as a PHP argument list
 // (the array literal "[args]"); 0 without arguments or on error
-FN _dir_args
+FN _view_dir_args
     ENTER
     TLA x9, T_dir_tok
     ldr x19, [x9, #DT_ARGS]
     ldr x20, [x9, #DT_ALEN]
     cbz x19, 8f
     add x0, x20, #2
-    bl _arena_alloc
+    bl _core_arena_alloc
     cbz x0, 8f
     mov x21, x0
     mov w9, #91
     strb w9, [x0], #1
     mov x1, x19
     mov x2, x20
-    bl _mem_copy
+    bl _core_mem_copy
     mov w9, #93
     strb w9, [x0]
     mov x0, x21
     add x1, x20, #2
-    bl _blade_eval
+    bl _view_blade_eval
     cmp x0, #V_ARRAY
     b.ne 8f
     mov x0, x1
@@ -2651,8 +2652,8 @@ FN _dir_args
 8:  mov x0, #0
     LEAVE
 
-// (t, a, b) _arg(ARR*, i) — argument i, V_NULL when missing
-FN _arg
+// (t, a, b) _view_arg(ARR*, i) — argument i, V_NULL when missing
+FN _view_arg
     cbz x0, 8f
     ldr x9, [x0, #ARR_COUNT]
     cmp x1, x9
@@ -2669,20 +2670,20 @@ FN _arg
     mov x2, #0
     ret
 
-// (ptr, len) _arg_str(ARR*, i) — argument i as a string
-FN _arg_str
+// (ptr, len) _view_arg_str(ARR*, i) — argument i as a string
+FN _view_arg_str
     stp x29, x30, [sp, #-16]!
     mov x29, sp
-    bl _arg
-    bl _val_to_str
+    bl _view_arg
+    bl _core_val_to_str
     ldp x29, x30, [sp], #16
     ret
 
-// ARR* _arg_arr(ARR*, i) — argument i if it is an array, else 0
-FN _arg_arr
+// ARR* _view_arg_arr(ARR*, i) — argument i if it is an array, else 0
+FN _view_arg_arr
     stp x29, x30, [sp, #-16]!
     mov x29, sp
-    bl _arg
+    bl _view_arg
     cmp x0, #V_ARRAY
     mov x0, x1
     b.eq 1f
@@ -2690,34 +2691,34 @@ FN _arg_arr
 1:  ldp x29, x30, [sp], #16
     ret
 
-// void _echo_value_e(t, a, b) — e(): escaped unless Htmlable
-FN _echo_value_e
+// void _view_echo_value_e(t, a, b) — e(): escaped unless Htmlable
+FN _view_echo_value_e
     ENTER
     mov x19, x0
     mov x20, x1
     mov x21, x2
-    bl _val_is_htmlable
+    bl _view_val_is_htmlable
     mov x9, x0
     mov x0, x19
     mov x1, x20
     mov x2, x21
     cbz x9, 1f
-    bl _val_to_str
-    bl _echo
+    bl _core_val_to_str
+    bl _http_echo
     LEAVE
-1:  bl _val_to_str
-    bl _echo_e
+1:  bl _core_val_to_str
+    bl _http_echo_e
     LEAVE
 
-// cursor _skip_past_block(after, end) — an untaken block: past its closing
+// cursor _view_skip_past_block(after, end) — an untaken block: past its closing
 // directive and the newline after it
-FN _skip_past_block
+FN _view_skip_past_block
     ENTER
     mov x20, x1
-    bl _dir_skip_block
+    bl _view_dir_skip_block
     cbz x0, 8f
     mov x0, x20
-    bl _tok_next
+    bl _view_tok_next
     LEAVE
 8:  mov x0, x20
     LEAVE
@@ -2732,14 +2733,14 @@ FN _skip_past_block
 .macro DIR_END_NL
     mov x0, x19
     mov x1, x20
-    bl _skip_nl
+    bl _view_skip_nl
     LEAVE
 .endm
 
 // --- layouts -------------------------------------------------------------------
 // @extends('layout') — compiles to nothing here (so the newline stays) and
 // to a footer that renders the layout once this view is done
-FN _bd_extends
+FN _view_bd_extends
     TLA x9, T_dir_tok
     ldr x10, [x9, #DT_ARGS]
     ldr x11, [x9, #DT_ALEN]
@@ -2750,13 +2751,13 @@ FN _bd_extends
 1:  ret
 
 // @section('name') ... / @section('name', 'content')
-FN _bd_section
+FN _view_bd_section
     DIR_BEGIN
-    bl _dir_args
+    bl _view_dir_args
     cbz x0, 9f
     mov x21, x0
     mov x1, #0
-    bl _arg_str
+    bl _view_arg_str
     mov x22, x0
     mov x23, x1
     ldr x9, [x21, #ARR_COUNT]
@@ -2764,65 +2765,65 @@ FN _bd_section
     b.hs 2f
     mov x0, x22
     mov x1, x23
-    bl _cap_begin
+    bl _view_cap_begin
     b 9f
 2:  TLDG x24, T_res_len               // extendSection(name, e(content))
     mov x0, x21
     mov x1, #1
-    bl _arg
-    bl _echo_value_e
+    bl _view_arg
+    bl _view_echo_value_e
     mov x0, x24
-    bl _capture_from
+    bl _view_capture_from
     mov x2, x0
     mov x3, x1
     mov x0, x22
     mov x1, x23
-    bl _section_extend
+    bl _view_section_extend
 9:  DIR_END_NL
 
 // @endsection / @stop
-FN _bd_endsection
+FN _view_bd_endsection
     DIR_BEGIN
-    bl _cap_end
+    bl _view_cap_end
     cbz x0, 9f
-    bl _section_extend
+    bl _view_section_extend
 9:  DIR_END_NL
 
 // @show — end the section and yield it at once
-FN _bd_show
+FN _view_bd_show
     DIR_BEGIN
-    bl _cap_end
+    bl _view_cap_end
     cbz x0, 9f
     mov x21, x0
     mov x22, x1
-    bl _section_extend
+    bl _view_section_extend
     mov x0, x21
     mov x1, x22
-    bl _section_yield
+    bl _view_section_yield
     cbz x2, 9f
-    bl _echo
+    bl _http_echo
 9:  DIR_END_NL
 
 // @append
-FN _bd_append
+FN _view_bd_append
     DIR_BEGIN
-    bl _cap_end
+    bl _view_cap_end
     cbz x0, 9f
     mov x4, #1
-    bl _section_set
+    bl _view_section_set
 9:  DIR_END_NL
 
 // @overwrite
-FN _bd_overwrite
+FN _view_bd_overwrite
     DIR_BEGIN
-    bl _cap_end
+    bl _view_cap_end
     cbz x0, 9f
     mov x4, #0
-    bl _section_set
+    bl _view_section_set
 9:  DIR_END_NL
 
 // @parent — the placeholder of the section being captured
-FN _bd_parent
+FN _view_bd_parent
     DIR_BEGIN
     TLDG x9, T_cap_top
     cbz x9, 9f
@@ -2831,71 +2832,71 @@ FN _bd_parent
     mov x11, #24
     madd x10, x9, x11, x10
     ldp x0, x1, [x10]
-    bl _parent_placeholder
-    bl _echo
+    bl _view_parent_placeholder
+    bl _http_echo
 9:  DIR_END_NL
 
 // @yield('name') / @yield('name', 'default') — the default is escaped
-FN _bd_yield
+FN _view_bd_yield
     DIR_BEGIN
-    bl _dir_args
+    bl _view_dir_args
     cbz x0, 9f
     mov x21, x0
     mov x1, #0
-    bl _arg_str
-    bl _section_yield
+    bl _view_arg_str
+    bl _view_section_yield
     cbz x2, 3f
-    bl _echo
+    bl _http_echo
     b 9f
 3:  mov x0, x21
     mov x1, #1
-    bl _arg
-    bl _echo_value_e
+    bl _view_arg
+    bl _view_echo_value_e
 9:  DIR_END_NL
 
 // @hasSection('name') / @sectionMissing('name') ... @endif:
 // ! empty(trim(yieldContent('name')))
-FN _bd_has_section
+FN _view_bd_has_section
     mov x2, #0
-    b _section_cond
-FN _bd_section_missing
+    b _view_section_cond
+FN _view_bd_section_missing
     mov x2, #1
-FN _section_cond
+FN _view_section_cond
     ENTER
     mov x20, x1
     mov x21, x2
-    bl _dir_args
+    bl _view_dir_args
     mov x1, #0
-    bl _arg_str
-    bl _section_yield
+    bl _view_arg_str
+    bl _view_section_yield
     cbnz x2, 1f
     mov x0, #0
     mov x1, #0
-1:  bl _trim
+1:  bl _core_trim
     mov x2, x1
     mov x1, x0
     mov x0, #V_STR
-    bl _val_truthy
+    bl _core_val_truthy
     eor x0, x0, x21
     mov x1, x20
-    bl _if_tail
+    bl _view_if_tail
     LEAVE
 
 // --- stacks --------------------------------------------------------------------
 // @push('stack') / @prepend('stack') ... ; @push('stack', 'content')
-FN _bd_push
+FN _view_bd_push
     mov x2, #0
-    b _push_open
-FN _bd_prepend
+    b _view_push_open
+FN _view_bd_prepend
     mov x2, #1
-FN _push_open
+FN _view_push_open
     DIR_BEGIN
     mov x21, x2
-    bl _dir_args
+    bl _view_dir_args
     cbz x0, 9f
     mov x22, x0
     mov x1, #0
-    bl _arg_str
+    bl _view_arg_str
     mov x23, x0
     mov x24, x1
     ldr x9, [x22, #ARR_COUNT]
@@ -2903,104 +2904,104 @@ FN _push_open
     b.hs 2f
     mov x0, x23
     mov x1, x24
-    bl _cap_begin
+    bl _view_cap_begin
     b 9f
 2:  mov x0, x22
     mov x1, #1
-    bl _arg_str
+    bl _view_arg_str
     mov x2, x0
     mov x3, x1
     mov x0, x23
     mov x1, x24
     mov x4, x21
-    bl _stack_extend
+    bl _view_stack_extend
 9:  DIR_END_NL
 
 // @endpush @endPushOnce @endPushIf / @endprepend @endPrependOnce
-FN _bd_endpush
+FN _view_bd_endpush
     mov x2, #0
-    b _push_close
-FN _bd_endprepend
+    b _view_push_close
+FN _view_bd_endprepend
     mov x2, #1
-FN _push_close
+FN _view_push_close
     DIR_BEGIN
     mov x21, x2
-    bl _cap_end
+    bl _view_cap_end
     cbz x0, 9f
     mov x4, x21
-    bl _stack_extend
+    bl _view_stack_extend
 9:  DIR_END_NL
 
 // @pushOnce('stack') / @prependOnce('stack') / ('stack', 'id') — the closing
 // directive decides push or prepend, as in Blade
-FN _bd_push_once
+FN _view_bd_push_once
     DIR_BEGIN
     mov x21, x0
-    bl _dir_args
+    bl _view_dir_args
     cbz x0, 9f
     mov x22, x0
     ldr x9, [x22, #ARR_COUNT]
     cmp x9, #2
     b.hs 1f
     mov x0, x21
-    bl _once_first_at
+    bl _view_once_first_at
     b 2f
 1:  mov x0, x22
     mov x1, #1
-    bl _arg_str
-    bl _once_first_id
+    bl _view_arg_str
+    bl _view_once_first_id
 2:  cbz x0, 5f
     mov x0, x22
     mov x1, #0
-    bl _arg_str
-    bl _cap_begin
+    bl _view_arg_str
+    bl _view_cap_begin
 9:  DIR_END_NL
 5:  mov x0, x19
     mov x1, x20
-    bl _skip_past_block
+    bl _view_skip_past_block
     LEAVE
 
 // @pushIf(cond, 'stack') ... @endPushIf
-FN _bd_push_if
+FN _view_bd_push_if
     DIR_BEGIN
-    bl _dir_args
+    bl _view_dir_args
     cbz x0, 5f
     mov x22, x0
     mov x1, #0
-    bl _arg
-    bl _val_truthy
+    bl _view_arg
+    bl _core_val_truthy
     cbz x0, 5f
     mov x0, x22
     mov x1, #1
-    bl _arg_str
-    bl _cap_begin
+    bl _view_arg_str
+    bl _view_cap_begin
     DIR_END_NL
 5:  mov x0, x19
     mov x1, x20
-    bl _skip_past_block
+    bl _view_skip_past_block
     LEAVE
 
 // @stack('name') / @stack('name', 'default')
-FN _bd_stack
+FN _view_bd_stack
     DIR_BEGIN
-    bl _dir_args
+    bl _view_dir_args
     cbz x0, 9f
     mov x21, x0
     mov x1, #0
-    bl _arg_str
-    bl _stack_yield
+    bl _view_arg_str
+    bl _view_stack_yield
     cbnz x0, 9f
     mov x0, x21
     mov x1, #1
-    bl _arg_str
-    bl _echo
+    bl _view_arg_str
+    bl _http_echo
 9:  DIR_END_NL
 
 // --- includes ------------------------------------------------------------------
-// bool _include(name_ptr, name_len, data_ARR, isolated) — render a view in a
+// bool _view_include(name_ptr, name_len, data_ARR, isolated) — render a view in a
 // frame of its own: our variables (or only the shared ones, when isolated)
 // plus the data array's string keys
-FN _include
+FN _view_include
     ENTER
     mov x19, x0
     mov x20, x1
@@ -3011,31 +3012,31 @@ FN _include
     mov x23, x0
     mov x24, x1
     cbz x22, 1f
-    bl _view_frame_push_isolated
+    bl _lang_view_frame_push_isolated
     b 2f
-1:  bl _view_frame_push
+1:  bl _lang_view_frame_push
     mov x1, #-1
 2:  mov x25, x0
     mov x26, x1
     mov x0, x21
-    bl _bind_data
+    bl _view_bind_data
     mov x0, x23
     mov x1, x24
-    bl _render_file
+    bl _view_render_file
     mov x0, x25
     cmn x26, #1
     b.eq 3f
     mov x1, x26
-    bl _view_frame_pop_isolated
+    bl _lang_view_frame_pop_isolated
     b 4f
-3:  bl _view_frame_pop
+3:  bl _lang_view_frame_pop
 4:  mov x0, #1
     LEAVE
 8:  mov x0, #0
     LEAVE
 
-// void _bind_data(ARR*) — each string key becomes a variable of this frame
-FN _bind_data
+// void _view_bind_data(ARR*) — each string key becomes a variable of this frame
+FN _view_bind_data
     ENTER
     cbz x0, 9f
     mov x19, x0
@@ -3052,7 +3053,7 @@ FN _bind_data
     b.ne 1b
     ldr x0, [x21, #ENT_KEY + SLOT_A]
     ldr x1, [x21, #ENT_KEY + SLOT_B]
-    bl _var_slot
+    bl _lang_var_slot
     ldr x9, [x21, #ENT_VAL + SLOT_T]
     ldr x10, [x21, #ENT_VAL + SLOT_A]
     ldr x11, [x21, #ENT_VAL + SLOT_B]
@@ -3065,65 +3066,65 @@ FN _bind_data
 9:  LEAVE
 
 // @include('view', [data]) / @includeIf('view', [data])
-FN _bd_include
+FN _view_bd_include
     DIR_BEGIN
-    bl _dir_args
+    bl _view_dir_args
     cbz x0, 9f
     mov x21, x0
     mov x1, #0
-    bl _arg_str
+    bl _view_arg_str
     mov x22, x0
     mov x23, x1
     mov x0, x21
     mov x1, #1
-    bl _arg_arr
+    bl _view_arg_arr
     mov x2, x0
     mov x0, x22
     mov x1, x23
     mov x3, #0
-    bl _include
+    bl _view_include
 9:  DIR_END_NL
 
 // @includeWhen(cond, 'view', [data]) / @includeUnless(cond, ...)
-FN _bd_include_when
+FN _view_bd_include_when
     mov x2, #0
-    b _include_cond
-FN _bd_include_unless
+    b _view_include_cond
+FN _view_bd_include_unless
     mov x2, #1
-FN _include_cond
+FN _view_include_cond
     DIR_BEGIN
     mov x24, x2
-    bl _dir_args
+    bl _view_dir_args
     cbz x0, 9f
     mov x21, x0
     mov x1, #0
-    bl _arg
-    bl _val_truthy
+    bl _view_arg
+    bl _core_val_truthy
     eor x0, x0, x24
     cbz x0, 9f
     mov x0, x21
     mov x1, #1
-    bl _arg_str
+    bl _view_arg_str
     mov x22, x0
     mov x23, x1
     mov x0, x21
     mov x1, #2
-    bl _arg_arr
+    bl _view_arg_arr
     mov x2, x0
     mov x0, x22
     mov x1, x23
     mov x3, #0
-    bl _include
+    bl _view_include
 9:  DIR_END_NL
 
 // @includeFirst(['a', 'b'], [data]) — the first view that exists
-FN _bd_include_first
+FN _view_bd_include_first
     DIR_BEGIN
-    bl _dir_args
+    bl _view_dir_args
     cbz x0, 9f
     mov x21, x0
     mov x1, #0
-    bl _arg_arr
+    bl _view_arg_arr
     cbz x0, 9f
     mov x22, x0
     mov x24, #0
@@ -3137,41 +3138,41 @@ FN _bd_include_first
     ldr x0, [x9, #ENT_VAL + SLOT_T]
     ldr x1, [x9, #ENT_VAL + SLOT_A]
     ldr x2, [x9, #ENT_VAL + SLOT_B]
-    bl _val_to_str
+    bl _core_val_to_str
     mov x25, x0
     mov x26, x1
     bl _view_exists
     cbz x0, 1b
     mov x0, x21
     mov x1, #1
-    bl _arg_arr
+    bl _view_arg_arr
     mov x2, x0
     mov x0, x25
     mov x1, x26
     mov x3, #0
-    bl _include
+    bl _view_include
 9:  DIR_END_NL
 
 // @each('view', $items, 'item', 'empty') — renderEach(): every item alone
 // with $key and the item variable (plus shared data); 'empty' is a view, or
 // "raw|text"
-FN _bd_each
+FN _view_bd_each
     DIR_BEGIN
-    bl _dir_args
+    bl _view_dir_args
     cbz x0, 9f
     mov x21, x0
     mov x1, #0
-    bl _arg_str
+    bl _view_arg_str
     mov x22, x0                     // view
     mov x23, x1
     mov x0, x21
     mov x1, #2
-    bl _arg_str
+    bl _view_arg_str
     mov x24, x0                     // item variable
     mov x25, x1
     mov x0, x21
     mov x1, #1
-    bl _arg
+    bl _view_arg
     mov x26, x0                     // collection: type, a
     mov x27, x1
     mov x9, #0
@@ -3192,47 +3193,47 @@ FN _bd_each
     ldr x9, [x27, #COLL_COUNT]
 32: cmp x28, x9
     b.hs 9f
-    bl _view_frame_push_isolated
+    bl _lang_view_frame_push_isolated
     stp x0, x1, [sp, #-16]!
     mov x0, x26
     mov x1, x27
     mov x2, x28
     mov x3, x24
     mov x4, x25
-    bl _each_bind
+    bl _view_each_bind
     mov x0, x22
     mov x1, x23
     bl _view_load
     cbz x0, 4f
-    bl _render_file
+    bl _view_render_file
 4:  ldp x0, x1, [sp], #16
-    bl _view_frame_pop_isolated
+    bl _lang_view_frame_pop_isolated
     add x28, x28, #1
     b 3b
 6:  mov x0, x21                     // no items: the empty view / raw text
     mov x1, #3
-    bl _arg
+    bl _view_arg
     cbz x0, 9f                      // V_NULL: none given
-    bl _val_to_str
+    bl _core_val_to_str
     mov x22, x0
     mov x23, x1
     LSTR x2, "raw|"
-    bl _slice_starts_cstr
+    bl _core_slice_starts_cstr
     cbz x0, 7f
     add x0, x22, #4
     sub x1, x23, #4
-    bl _echo
+    bl _http_echo
     b 9f
 7:  mov x0, x22
     mov x1, x23
     mov x2, #0
     mov x3, #1
-    bl _include
+    bl _view_include
 9:  DIR_END_NL
 
-// void _each_bind(coll_t, coll_a, index, name_ptr, name_len) — $key and the
+// void _view_each_bind(coll_t, coll_a, index, name_ptr, name_len) — $key and the
 // item variable for @each
-FN _each_bind
+FN _view_each_bind
     ENTER
     mov x19, x0
     mov x20, x1
@@ -3241,7 +3242,7 @@ FN _each_bind
     mov x23, x4
     LSTR x0, "key"
     mov x1, #3
-    bl _var_slot
+    bl _lang_var_slot
     mov x24, x0
     cmp x19, #V_TABLE
     b.eq 5f
@@ -3254,7 +3255,7 @@ FN _each_bind
     str x11, [x24, #16]
     mov x0, x22
     mov x1, x23
-    bl _var_slot
+    bl _lang_var_slot
     ldp x9, x10, [x25, #ENT_VAL]
     ldr x11, [x25, #ENT_VAL + 16]
     stp x9, x10, [x0]
@@ -3268,7 +3269,7 @@ FN _each_bind
     str xzr, [x24, #16]
     mov x0, x22
     mov x1, x23
-    bl _var_slot
+    bl _lang_var_slot
     ldr x11, [x20, #COLL_NFIELDS]
     ldr x12, [x20, #COLL_ROWS]
     mul x13, x21, x11
@@ -3288,9 +3289,9 @@ SECTION_TEXT
 // ---------------------------------------------------------------------------
 //  Whitespace, the way compiled Blade behaves
 // ---------------------------------------------------------------------------
-// ptr _skip_nl(ptr, end) — step over one "\n" or "\r\n". A statement directive
+// ptr _view_skip_nl(ptr, end) — step over one "\n" or "\r\n". A statement directive
 // compiles to <?php ... ?>, and PHP swallows the newline right after "?>".
-FN _skip_nl
+FN _view_skip_nl
     cmp x0, x1
     b.hs 9f
     ldrb w2, [x0]
@@ -3309,9 +3310,9 @@ FN _skip_nl
     add x0, x0, #2
 9:  ret
 
-// void _response_ltrim_from(start) — ltrim() the body written since offset
+// void _view_response_ltrim_from(start) — ltrim() the body written since offset
 // `start` (" \t\n\r\0\x0B", PHP's default), as PhpEngine does to every view.
-FN _response_ltrim_from
+FN _view_response_ltrim_from
     TLDG x1, T_res_len
     TLDG x2, T_res_buf
     add x3, x2, x0                  // region start
@@ -3356,9 +3357,9 @@ FN _view_error_page
     mov x20, x1
     mov x0, sp
     LSTR x1, "errors."
-    bl _buf_cstr
+    bl _core_buf_cstr
     mov x1, x19
-    bl _buf_uint
+    bl _core_buf_uint
     strb wzr, [x0]
     mov x21, x0
     mov x0, sp
@@ -3369,7 +3370,7 @@ FN _view_error_page
     mov x1, x20
     bl _view_with_cstr
     mov x0, sp
-    bl _view
+    bl _view_make
     mov x0, #1
 9:  add sp, sp, #64
     LEAVE

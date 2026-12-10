@@ -1,15 +1,15 @@
 <?php
 /*
- * The Blade oracle. Renders every tests/blade/views/cases/*.blade.html with
- * real Blade (illuminate/view) and writes tests/blade/expected/<case>.html.
+ * The Blade oracle. Renders every View/tests/blade/views/cases/*.blade.html with
+ * real Blade (illuminate/view) and writes View/tests/blade/expected/<case>.html.
  * The assembly engine must reproduce these byte for byte.
  *
- *   php tests/blade/oracle/render.php            all cases
- *   php tests/blade/oracle/render.php if-else    one case (also prints it)
+ *   php View/tests/blade/oracle/render.php            all cases
+ *   php View/tests/blade/oracle/render.php if-else    one case (also prints it)
  *
- * The environment here must match `laravel view:render` under tests/blade/run.sh:
+ * The environment here must match `laravel view:render` under View/tests/blade/run.sh:
  * same shared variables, same fixed CSRF token, same per-case session state
- * (tests/blade/state/<case>.tsv, see session.php).
+ * (View/tests/blade/state/<case>.tsv, see session.php).
  */
 
 use Illuminate\Container\Container;
@@ -98,7 +98,7 @@ $container->instance(\Illuminate\Contracts\View\Factory::class, $factory);
 $container->instance('view', $factory);
 $container->instance('blade.compiler', $compiler);
 $container->instance(\Illuminate\Contracts\Foundation\Application::class, app());
-// Translations: JSON files only (tests/blade/lang/<locale>.json), locale "en".
+// Translations: JSON files only (View/tests/blade/lang/<locale>.json), locale "en".
 $translator = new \Illuminate\Translation\Translator(
     new \Illuminate\Translation\FileLoader($files, __DIR__.'/../lang'), 'en');
 $container->instance('translator', $translator);
@@ -119,7 +119,7 @@ $factory->share('errors', new ViewErrorBag);
 
 /**
  * A case's environment: a first line `{{-- env: NAME=value ... --}}`
- * (tests/blade/run.sh passes the same variables to `laravel view:render`).
+ * (View/tests/blade/run.sh passes the same variables to `laravel view:render`).
  */
 function case_env(string $path): array
 {
@@ -178,7 +178,7 @@ foreach ($cases as $path) {
     if (!$child && $limit !== null) {
         $html = render_child($name, $limit);
     } else {
-        $factory->share('errors', OracleState::load($root.'/state', $name));   // tests/blade/state/<case>.tsv
+        $factory->share('errors', OracleState::load($root.'/state', $name));   // View/tests/blade/state/<case>.tsv
         $html = $factory->make('cases.'.$name)->render();
         $factory->flushState();
     }

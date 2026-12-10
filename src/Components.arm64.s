@@ -15,8 +15,9 @@
 //  isolated scope. This file does the same, directly.
 // ============================================================================
 .include "ingot.inc"
+.include "view.inc"
 
-// _ctag — the tag found by _comp_tag_at
+// _ctag — the tag found by _view_comp_tag_at
 .equ TG_KIND,  0
 .equ TG_NAME,  8                    // after "x-" / "x:"
 .equ TG_NLEN,  16
@@ -32,7 +33,7 @@
 .equ TK_SLOT,       4               // <x-slot ...> / <x-slot:name ...>
 .equ TK_SLOT_CLOSE, 5               // </x-slot...>
 
-// a parsed attribute (_comp_parse_attrs)
+// a parsed attribute (_view_comp_parse_attrs)
 .equ AT_NAME, 0
 .equ AT_NLEN, 8
 .equ AT_KIND, 16
@@ -127,10 +128,10 @@ _cm_is_attrc:
 // ---------------------------------------------------------------------------
 //  Tag scanning
 // ---------------------------------------------------------------------------
-// kind _comp_tag_at(at, end) — the component tag starting at the '<' at `at`
+// kind _view_comp_tag_at(at, end) — the component tag starting at the '<' at `at`
 // (TK_*), described in _ctag; TK_NONE if there is none. Follows the regular
 // expressions of Illuminate\View\Compilers\ComponentTagCompiler.
-FN _comp_tag_at
+FN _view_comp_tag_at
     ENTER
     mov x19, x0
     mov x20, x1
@@ -176,7 +177,7 @@ FN _comp_tag_at
     mov x0, x23
     mov x1, x24
     LSTR x2, "slot"
-    bl _slice_starts_cstr
+    bl _core_slice_starts_cstr
     cbz x0, 12f
 10: cmp x21, x20                    // </x-slot[^>]*>
     b.hs 90f
@@ -246,16 +247,16 @@ FN _comp_tag_at
     mov x0, x21
     sub x1, x20, x21
     LSTR x2, "@class("
-    bl _slice_starts_cstr
+    bl _core_slice_starts_cstr
     cbnz x0, 27f
     mov x0, x21
     sub x1, x20, x21
     LSTR x2, "@style("
-    bl _slice_starts_cstr
+    bl _core_slice_starts_cstr
     cbz x0, 40f
 27: add x0, x21, #7
     mov x1, x20
-    bl _find_close_paren
+    bl _view_find_close_paren
     tbnz x0, #63, 90f
     add x21, x21, #8
     add x21, x21, x0
@@ -265,12 +266,12 @@ FN _comp_tag_at
     mov x0, x21
     sub x1, x20, x21
     LSTR x2, "{{"
-    bl _slice_starts_cstr
+    bl _core_slice_starts_cstr
     cbz x0, 90f
     add x0, x21, #2
     sub x1, x20, x0
     LSTR x2, "}}"
-    bl _mem_find_cstr
+    bl _core_mem_find_cstr
     tbnz x0, #63, 90f
     add x21, x21, #4
     add x21, x21, x0
@@ -352,12 +353,12 @@ FN _comp_tag_at
 70: mov x0, x23
     mov x1, x24
     LSTR x2, "slot"
-    bl _slice_eq_cstr
+    bl _core_slice_eq_cstr
     cbnz x0, 71f
     mov x0, x23
     mov x1, x24
     LSTR x2, "slot:"
-    bl _slice_starts_cstr
+    bl _core_slice_starts_cstr
     cbz x0, 80f
 71: cmp x26, #TK_SELF
     b.eq 90f
@@ -375,10 +376,10 @@ FN _comp_tag_at
     mov x0, #TK_NONE
     LEAVE
 
-// (at, after) _comp_find_close(body, end) — the closing tag matching an
+// (at, after) _view_comp_find_close(body, end) — the closing tag matching an
 // opening tag whose body starts at `body` (nested tags are paired up), or
 // (0, 0)
-FN _comp_find_close
+FN _view_comp_find_close
     ENTER
     mov x19, x0
     mov x20, x1
@@ -392,7 +393,7 @@ FN _comp_find_close
     b 1b
 2:  mov x0, x19
     mov x1, x20
-    bl _comp_tag_at
+    bl _view_comp_tag_at
     cbz x0, 3f
     TLA x9, T_ctag
     ldr x22, [x9, #TG_AFTER]
@@ -418,9 +419,9 @@ FN _comp_find_close
     mov x1, #0
     LEAVE
 
-// (list, count) _comp_parse_attrs(ptr, len) — the attributes of a tag
+// (list, count) _view_comp_parse_attrs(ptr, len) — the attributes of a tag
 // (getAttributesFromAttributeString)
-FN _comp_parse_attrs
+FN _view_comp_parse_attrs
     ENTER
     mov x19, x0
     add x20, x0, x1
@@ -428,7 +429,7 @@ FN _comp_parse_attrs
     add x0, x0, #2
     mov x9, #AT_SIZE
     mul x0, x0, x9
-    bl _arena_alloc
+    bl _core_arena_alloc
     mov x21, x0
     mov x22, #0                     // count
     cbz x21, 99f
@@ -447,18 +448,18 @@ FN _comp_parse_attrs
     mov x0, x19
     sub x1, x20, x19
     LSTR x2, "@class("
-    bl _slice_starts_cstr
+    bl _core_slice_starts_cstr
     mov x24, #AK_CLASS
     cbnz x0, 3f
     mov x0, x19
     sub x1, x20, x19
     LSTR x2, "@style("
-    bl _slice_starts_cstr
+    bl _core_slice_starts_cstr
     mov x24, #AK_STYLE
     cbz x0, 30f
 3:  add x0, x19, #7
     mov x1, x20
-    bl _find_close_paren
+    bl _view_find_close_paren
     tbnz x0, #63, 99f
     add x9, x19, #7
     stp x9, x0, [x23, #AT_VAL]
@@ -479,12 +480,12 @@ FN _comp_parse_attrs
     mov x0, x19
     sub x1, x20, x19
     LSTR x2, "{{"
-    bl _slice_starts_cstr
+    bl _core_slice_starts_cstr
     cbz x0, 30f
     add x0, x19, #2
     sub x1, x20, x0
     LSTR x2, "}}"
-    bl _mem_find_cstr
+    bl _core_mem_find_cstr
     tbnz x0, #63, 99f
     add x24, x19, #2                // inner
     mov x25, x0
@@ -492,10 +493,10 @@ FN _comp_parse_attrs
     add x19, x19, #2
     mov x0, x24
     mov x1, x25
-    bl _trim
+    bl _core_trim
     stp x0, x1, [x23, #AT_VAL]
     LSTR x2, "$attributes"
-    bl _slice_starts_cstr
+    bl _core_slice_starts_cstr
     cbz x0, 1b
     LSTR x9, "attributes"
     mov x10, #10
@@ -618,17 +619,17 @@ FN _comp_parse_attrs
 // ---------------------------------------------------------------------------
 //  Strings
 // ---------------------------------------------------------------------------
-// (ptr, len) _cm_escape(ptr, len) — e() into the arena
-FN _cm_escape
+// (ptr, len) _view_cm_escape(ptr, len) — e() into the arena
+FN _view_cm_escape
     ENTER
     TLDG x19, T_res_len
-    bl _echo_e
+    bl _http_echo_e
     mov x0, x19
-    bl _capture_from
+    bl _view_capture_from
     LEAVE
 
-// (ptr, len) _cm_concat(p1, l1, p2, l2) — p1 . p2 in the arena
-FN _cm_concat
+// (ptr, len) _view_cm_concat(p1, l1, p2, l2) — p1 . p2 in the arena
+FN _view_cm_concat
     ENTER
     mov x19, x0
     mov x20, x1
@@ -636,15 +637,15 @@ FN _cm_concat
     mov x22, x3
     add x0, x1, x3
     add x0, x0, #1
-    bl _arena_alloc
+    bl _core_arena_alloc
     cbz x0, 9f
     mov x23, x0
     mov x1, x19
     mov x2, x20
-    bl _mem_copy
+    bl _core_mem_copy
     mov x1, x21
     mov x2, x22
-    bl _mem_copy
+    bl _core_mem_copy
     strb wzr, [x0]
     mov x0, x23
     add x1, x20, x22
@@ -653,13 +654,13 @@ FN _cm_concat
     mov x1, x20
     LEAVE
 
-// (ptr, len) _cm_camel(ptr, len) — Str::camel(): "data-x" => "dataX"
-FN _cm_camel
+// (ptr, len) _view_cm_camel(ptr, len) — Str::camel(): "data-x" => "dataX"
+FN _view_cm_camel
     ENTER
     mov x19, x0
     mov x20, x1
     add x0, x1, #1
-    bl _arena_alloc
+    bl _core_arena_alloc
     cbz x0, 9f
     mov x21, x0
     mov x22, #0                     // out length
@@ -701,14 +702,14 @@ FN _cm_camel
     mov x1, x20
     LEAVE
 
-// (ptr, len) _cm_kebab(ptr, len) — Str::kebab(): "fooBar" => "foo-bar"
-FN _cm_kebab
+// (ptr, len) _view_cm_kebab(ptr, len) — Str::kebab(): "fooBar" => "foo-bar"
+FN _view_cm_kebab
     ENTER
     mov x19, x0
     mov x20, x1
     lsl x0, x1, #1
     add x0, x0, #1
-    bl _arena_alloc
+    bl _core_arena_alloc
     cbz x0, 9f
     mov x21, x0
     mov x22, #0
@@ -736,9 +737,9 @@ FN _cm_kebab
     mov x1, x20
     LEAVE
 
-// (ptr, len) _cm_static_value(ptr, len) — an attribute value with its
+// (ptr, len) _view_cm_static_value(ptr, len) — an attribute value with its
 // {{ }} / {!! !!} echoes evaluated (compileAttributeEchos)
-FN _cm_static_value
+FN _view_cm_static_value
     ENTER
     mov x19, x0
     add x20, x0, x1
@@ -746,12 +747,12 @@ FN _cm_static_value
     mov x0, x19                     // no echoes: the text itself
     mov x1, x21
     LSTR x2, "{{"
-    bl _mem_find_cstr
+    bl _core_mem_find_cstr
     tbz x0, #63, 1f
     mov x0, x19
     mov x1, x21
     LSTR x2, "{!!"
-    bl _mem_find_cstr
+    bl _core_mem_find_cstr
     tbz x0, #63, 1f
     mov x0, x19
     mov x1, x21
@@ -771,71 +772,71 @@ FN _cm_static_value
     b.eq 5f
     mov x0, x19
     sub x1, x23, x19
-    bl _echo
+    bl _http_echo
     mov x19, x23
     b 2b
 5:  mov x0, x19
     sub x1, x20, x19
     LSTR x2, "{!!"
-    bl _slice_starts_cstr
+    bl _core_slice_starts_cstr
     cbnz x0, 6f
     mov x0, x19
     sub x1, x20, x19
     LSTR x2, "{{"
-    bl _slice_starts_cstr
+    bl _core_slice_starts_cstr
     cbnz x0, 7f
     mov x0, x19                     // a lone '{'
     mov x1, #1
-    bl _echo
+    bl _http_echo
     add x19, x19, #1
     b 2b
 6:  add x24, x19, #3                // {!! raw !!}
     mov x0, x24
     sub x1, x20, x24
     LSTR x2, "!!}"
-    bl _mem_find_cstr
+    bl _core_mem_find_cstr
     tbnz x0, #63, 61f
     mov x25, x0
     mov x0, x24
     mov x1, x25
-    bl _blade_eval
+    bl _view_blade_eval
     cmn x0, #1
     b.eq 62f
-    bl _val_to_str
-    bl _echo
+    bl _core_val_to_str
+    bl _http_echo
 62: add x19, x24, x25
     add x19, x19, #3
     b 2b
 61: mov x0, x19
     sub x1, x20, x19
-    bl _echo
+    bl _http_echo
     b 8f
 7:  add x24, x19, #2                // {{ escaped }}
     mov x0, x24
     sub x1, x20, x24
     LSTR x2, "}}"
-    bl _mem_find_cstr
+    bl _core_mem_find_cstr
     tbnz x0, #63, 61b
     mov x25, x0
     mov x0, x24
     mov x1, x25
-    bl _blade_eval
+    bl _view_blade_eval
     cmn x0, #1
     b.eq 72f
-    bl _echo_value_e
+    bl _view_echo_value_e
 72: add x19, x24, x25
     add x19, x19, #2
     b 2b
 8:  mov x0, x22
-    bl _capture_from
+    bl _view_capture_from
     LEAVE
 
 // ---------------------------------------------------------------------------
 //  Values
 // ---------------------------------------------------------------------------
-// bool _val_is_htmlable(t, a, b) — echoed without escaping: HtmlString,
+// bool _view_val_is_htmlable(t, a, b) — echoed without escaping: HtmlString,
 // attribute bags, slots
-FN _val_is_htmlable
+FN _view_val_is_htmlable
     cmp x0, #V_HTML
     b.eq 1f
     cmp x0, #V_OBJECT
@@ -849,9 +850,9 @@ FN _val_is_htmlable
 1:  mov x0, #1
     ret
 
-// (t, a, b) _cm_sanitize(t, a, b) — BladeCompiler::sanitizeComponentAttribute():
+// (t, a, b) _view_cm_sanitize(t, a, b) — BladeCompiler::sanitizeComponentAttribute():
 // strings are escaped, other Stringable objects become their HTML
-FN _cm_sanitize
+FN _view_cm_sanitize
     ENTER
     cmp x0, #V_STR
     b.eq 1f
@@ -865,14 +866,14 @@ FN _cm_sanitize
     b 2f
 1:  mov x0, x1
     mov x1, x2
-    bl _cm_escape
+    bl _view_cm_escape
     mov x2, x1
     mov x1, x0
 2:  mov x0, #V_STR
 9:  LEAVE
 
-// void _cm_store(slot, t, a, b) — assign a copy (arrays lose their owner)
-FN _cm_store
+// void _view_cm_store(slot, t, a, b) — assign a copy (arrays lose their owner)
+FN _view_cm_store
     stp x1, x2, [x0]
     str x3, [x0, #16]
     cmp x1, #V_ARRAY
@@ -880,8 +881,8 @@ FN _cm_store
     str xzr, [x2, #ARR_OWNER]
 1:  ret
 
-// void _cm_set(ARR, key_ptr, key_len, t, a, b) — $arr['key'] = value
-FN _cm_set
+// void _view_cm_set(ARR, key_ptr, key_len, t, a, b) — $arr['key'] = value
+FN _view_cm_set
     ENTER
     mov x19, x3
     mov x20, x4
@@ -889,69 +890,69 @@ FN _cm_set
     mov x3, x2
     mov x2, x1
     mov x1, #V_STR
-    bl _arr_slot
+    bl _core_arr_slot
     mov x1, x19
     mov x2, x20
     mov x3, x21
-    bl _cm_store
+    bl _view_cm_store
     LEAVE
 
-// void _cm_set_entry(ARR, entry) — copy an entry (key and value) of another ARR
-FN _cm_set_entry
+// void _view_cm_set_entry(ARR, entry) — copy an entry (key and value) of another ARR
+FN _view_cm_set_entry
     ENTER
     mov x19, x1
     ldr x1, [x19, #ENT_KEY + SLOT_T]
     ldr x2, [x19, #ENT_KEY + SLOT_A]
     ldr x3, [x19, #ENT_KEY + SLOT_B]
-    bl _arr_slot
+    bl _core_arr_slot
     ldr x1, [x19, #ENT_VAL + SLOT_T]
     ldr x2, [x19, #ENT_VAL + SLOT_A]
     ldr x3, [x19, #ENT_VAL + SLOT_B]
-    bl _cm_store
+    bl _view_cm_store
     LEAVE
 
-// slot|0 _cm_find(ARR, key_ptr, key_len)
-FN _cm_find
+// slot|0 _view_cm_find(ARR, key_ptr, key_len)
+FN _view_cm_find
     mov x3, x2
     mov x2, x1
     mov x1, #V_STR
-    b _arr_find
+    b _core_arr_find
 
-// bool _cm_key_is(entry, cstr) — the entry's key is that string
-FN _cm_key_is
+// bool _view_cm_key_is(entry, cstr) — the entry's key is that string
+FN _view_cm_key_is
     ldr x9, [x0, #ENT_KEY + SLOT_T]
     cmp x9, #V_STR
     b.ne 8f
     mov x2, x1
     ldr x1, [x0, #ENT_KEY + SLOT_B]
     ldr x0, [x0, #ENT_KEY + SLOT_A]
-    b _slice_eq_cstr
+    b _core_slice_eq_cstr
 8:  mov x0, #0
     ret
 
-// (ptr, len) _cm_key_str(entry) — the entry's key as a string
-FN _cm_key_str
+// (ptr, len) _view_cm_key_str(entry) — the entry's key as a string
+FN _view_cm_key_str
     ldr x9, [x0, #ENT_KEY + SLOT_T]
     ldr x1, [x0, #ENT_KEY + SLOT_A]
     ldr x2, [x0, #ENT_KEY + SLOT_B]
     mov x0, x9
-    b _val_to_str
+    b _core_val_to_str
 
-// void _cm_bind(name_ptr, name_len, t, a, b) — a variable in the current frame
-FN _cm_bind
+// void _view_cm_bind(name_ptr, name_len, t, a, b) — a variable in the current frame
+FN _view_cm_bind
     ENTER
     mov x19, x2
     mov x20, x3
     mov x21, x4
-    bl _var_slot
+    bl _lang_var_slot
     mov x1, x19
     mov x2, x20
     mov x3, x21
-    bl _cm_store
+    bl _view_cm_store
     LEAVE
 
-// void _cm_bind_arr(ARR) — every entry as a variable (extract())
-FN _cm_bind_arr
+// void _view_cm_bind_arr(ARR) — every entry as a variable (extract())
+FN _view_cm_bind_arr
     ENTER
     mov x19, x0
     mov x20, #0
@@ -961,18 +962,18 @@ FN _cm_bind_arr
     b.hs 9f
     ENTRY x21, x19, x20
     mov x0, x21
-    bl _cm_key_str
+    bl _view_cm_key_str
     ldr x2, [x21, #ENT_VAL + SLOT_T]
     ldr x3, [x21, #ENT_VAL + SLOT_A]
     ldr x4, [x21, #ENT_VAL + SLOT_B]
-    bl _cm_bind
+    bl _view_cm_bind
     add x20, x20, #1
     b 1b
 9:  LEAVE
 
-// (t, a, b) _cm_value(attr) — an attribute's value, evaluated in the
+// (t, a, b) _view_cm_value(attr) — an attribute's value, evaluated in the
 // current (parent) scope
-FN _cm_value
+FN _view_cm_value
     ENTER
     mov x19, x0
     ldr x9, [x19, #AT_KIND]
@@ -990,19 +991,19 @@ FN _cm_value
     mov x21, x0
     mov x22, x1
     add x0, x22, #2
-    bl _arena_alloc
+    bl _core_arena_alloc
     cbz x0, 8f
     mov x23, x0
     mov w9, #91
     strb w9, [x0], #1
     mov x1, x21
     mov x2, x22
-    bl _mem_copy
+    bl _core_mem_copy
     mov w9, #93
     strb w9, [x0]
     mov x0, x23
     add x1, x22, #2
-    bl _blade_eval
+    bl _view_blade_eval
     cmp x0, #V_ARRAY
     b.ne 8f
     ldr x9, [x1, #ARR_COUNT]
@@ -1013,17 +1014,17 @@ FN _cm_value
     ldr x2, [x9, #ENT_VAL + SLOT_B]
     cmp x20, #AK_STYLE
     cset x3, eq
-    bl _cm_css
+    bl _view_cm_css
     mov x2, x1
     mov x1, x0
     mov x0, #V_STR
     LEAVE
-1:  bl _cm_static_value
+1:  bl _view_cm_static_value
     mov x2, x1
     mov x1, x0
     mov x0, #V_STR
     LEAVE
-2:  bl _blade_eval
+2:  bl _view_blade_eval
     cmn x0, #1
     b.ne 9f
 8:  mov x0, #V_NULL
@@ -1035,9 +1036,9 @@ FN _cm_value
     mov x2, #0
     LEAVE
 
-// (ptr, len) _cm_css(t, a, b, style) — Arr::toCssClasses() (style = 0) or
+// (ptr, len) _view_cm_css(t, a, b, style) — Arr::toCssClasses() (style = 0) or
 // Arr::toCssStyles() (style = 1) of a list or a single value
-FN _cm_css
+FN _view_cm_css
     ENTER
     sub sp, sp, #32
     mov x19, x0
@@ -1055,7 +1056,7 @@ FN _cm_css
     mov x0, x19                     // Arr::wrap(value)
     mov x1, x20
     mov x2, x21
-    bl _val_to_str
+    bl _core_val_to_str
     bl Lcss_piece
     b 8f
 1:  mov x25, #0
@@ -1070,20 +1071,20 @@ FN _cm_css
     ldr x0, [x26, #ENT_VAL + SLOT_T]
     ldr x1, [x26, #ENT_VAL + SLOT_A]
     ldr x2, [x26, #ENT_VAL + SLOT_B]
-    bl _val_to_str
+    bl _core_val_to_str
     bl Lcss_piece
     b 2b
 3:  ldr x0, [x26, #ENT_VAL + SLOT_T]
     ldr x1, [x26, #ENT_VAL + SLOT_A]
     ldr x2, [x26, #ENT_VAL + SLOT_B]
-    bl _val_truthy
+    bl _core_val_truthy
     cbz x0, 2b
     mov x0, x26
-    bl _cm_key_str
+    bl _view_cm_key_str
     bl Lcss_piece
     b 2b
 8:  mov x0, x23
-    bl _capture_from
+    bl _view_capture_from
     LEAVE_SP
 // write one piece (x0, x1): " " between pieces, ';' finished for styles.
 // Uses the caller's x22 (style), x24 (count); clobbers x27, x28.
@@ -1095,11 +1096,11 @@ Lcss_piece:
     cbz x24, 1f
     LSTR x0, " "
     mov x1, #1
-    bl _echo
+    bl _http_echo
 1:  add x24, x24, #1
     mov x0, x27
     mov x1, x28
-    bl _echo
+    bl _http_echo
     cbz x22, 9f
     cbz x28, 2f
     sub x9, x28, #1
@@ -1108,16 +1109,16 @@ Lcss_piece:
     b.eq 9f
 2:  LSTR x0, ";"
     mov x1, #1
-    bl _echo
+    bl _http_echo
 9:  ldp x29, x30, [sp], #16
     ret
 
 // ---------------------------------------------------------------------------
 //  The attribute bag (OBJ_ATTRS) — Illuminate\View\ComponentAttributeBag
 // ---------------------------------------------------------------------------
-// (ptr, len) _attrs_to_str(ARR) — ' a="v" b="b"' (trimmed): false and null
+// (ptr, len) _view_attrs_to_str(ARR) — ' a="v" b="b"' (trimmed): false and null
 // are left out, true repeats the name, '"' becomes '\"'
-FN _attrs_to_str
+FN _view_attrs_to_str
     ENTER
     mov x19, x0
     TLDG x20, T_res_len
@@ -1138,35 +1139,35 @@ FN _attrs_to_str
     ldr x10, [x22, #ENT_VAL + SLOT_A]
     cbz x10, 1b
     mov x0, x22                     // true: the name, but "" for x-data / wire:*
-    bl _cm_key_str
+    bl _view_cm_key_str
     mov x23, x0
     mov x24, x1
     LSTR x2, "x-data"
-    bl _slice_eq_cstr
+    bl _core_slice_eq_cstr
     cbnz x0, 2f
     mov x0, x23
     mov x1, x24
     LSTR x2, "wire:"
-    bl _slice_starts_cstr
+    bl _core_slice_starts_cstr
     cbz x0, 4f
 2:  mov x24, #0
     b 4f
 3:  ldr x0, [x22, #ENT_VAL + SLOT_T]
     ldr x1, [x22, #ENT_VAL + SLOT_A]
     ldr x2, [x22, #ENT_VAL + SLOT_B]
-    bl _val_to_str
-    bl _trim
+    bl _core_val_to_str
+    bl _core_trim
     mov x23, x0
     mov x24, x1
 4:  LSTR x0, " "
     mov x1, #1
-    bl _echo
+    bl _http_echo
     mov x0, x22
-    bl _cm_key_str
-    bl _echo
+    bl _view_cm_key_str
+    bl _http_echo
     LSTR x0, "=\""
     mov x1, #2
-    bl _echo
+    bl _http_echo
     mov x25, #0                     // the value, '"' => '\"'
 5:  cmp x25, x24
     b.hs 7f
@@ -1175,29 +1176,29 @@ FN _attrs_to_str
     b.ne 6f
     LSTR x0, "\\\""
     mov x1, #2
-    bl _echo
+    bl _http_echo
     add x25, x25, #1
     b 5b
 6:  add x0, x23, x25
     mov x1, #1
-    bl _echo
+    bl _http_echo
     add x25, x25, #1
     b 5b
 7:  LSTR x0, "\""
     mov x1, #1
-    bl _echo
+    bl _http_echo
     b 1b
 8:  mov x0, x20
-    bl _capture_from
-    bl _trim
+    bl _view_capture_from
+    bl _core_trim
     LEAVE
 
-// (ptr, len) _comp_obj_to_str(t, a, b) — string form of the component objects
-FN _comp_obj_to_str
+// (ptr, len) _view_comp_obj_to_str(t, a, b) — string form of the component objects
+FN _view_comp_obj_to_str
     cmp x1, #OBJ_ATTRS
     b.ne 1f
     mov x0, x2
-    b _attrs_to_str
+    b _view_attrs_to_str
 1:  cmp x1, #OBJ_SLOT
     b.ne 2f
     ldp x0, x1, [x2, #CSLOT_PTR]
@@ -1207,7 +1208,7 @@ FN _comp_obj_to_str
     ldr x0, [x2, #SLOT_T]
     ldr x1, [x2, #SLOT_A]
     ldr x2, [x2, #SLOT_B]
-    b _val_to_str
+    b _core_val_to_str
 3:  LSTR x0, ""
     mov x1, #0
     ret
@@ -1234,8 +1235,8 @@ _cm_should_escape:
 8:  mov x0, #0
     ret
 
-// (t, a, b) _cm_escape_value(t, a, b, escape) — e($value) when it should be
-FN _cm_escape_value
+// (t, a, b) _view_cm_escape_value(t, a, b, escape) — e($value) when it should be
+FN _view_cm_escape_value
     ENTER
     mov x19, x0
     mov x20, x1
@@ -1245,8 +1246,8 @@ FN _cm_escape_value
     mov x0, x19
     mov x1, x20
     mov x2, x21
-    bl _val_to_str
-    bl _cm_escape
+    bl _core_val_to_str
+    bl _view_cm_escape
     mov x2, x1
     mov x1, x0
     mov x0, #V_STR
@@ -1256,9 +1257,9 @@ FN _cm_escape_value
     mov x2, x21
     LEAVE
 
-// (t, a, b) _cm_resolve_default(slot, escape) — a merge default: an
+// (t, a, b) _view_cm_resolve_default(slot, escape) — a merge default: an
 // AppendableAttributeValue's inner value, escaped
-FN _cm_resolve_default
+FN _view_cm_resolve_default
     ENTER
     mov x19, x1
     ldr x9, [x0, #SLOT_T]
@@ -1272,7 +1273,7 @@ FN _cm_resolve_default
     ldr x1, [x2, #SLOT_A]
     ldr x2, [x2, #SLOT_B]
     mov x3, x19
-    bl _cm_escape_value
+    bl _view_cm_escape_value
     LEAVE
 1:  mov x0, x9
     mov x1, x10
@@ -1289,23 +1290,23 @@ _cm_is_append:
     cset x0, eq
 1:  ret
 
-// ARR _attrs_merge(bag, defaults|0, escape) — ComponentAttributeBag::merge():
+// ARR _view_attrs_merge(bag, defaults|0, escape) — ComponentAttributeBag::merge():
 // "class" and "style" (and prepends() defaults) are joined with the
 // defaults, everything else overrides them
-FN _attrs_merge
+FN _view_attrs_merge
     ENTER
     sub sp, sp, #64
     mov x19, x0                     // bag
     mov x20, x1                     // defaults
     mov x21, x2                     // escape
     mov x0, #8
-    bl _arr_new
+    bl _core_arr_new
     mov x22, x0                     // escaped defaults
     mov x0, #8
-    bl _arr_new
+    bl _core_arr_new
     str x0, [sp, #0]                // appendable attributes
     mov x0, #8
-    bl _arr_new
+    bl _core_arr_new
     str x0, [sp, #8]                // the others
     mov x23, #0
     cbz x20, 5f
@@ -1321,7 +1322,7 @@ FN _attrs_merge
     ldr x1, [x24, #ENT_VAL + SLOT_A]
     ldr x2, [x24, #ENT_VAL + SLOT_B]
     mov x3, x21
-    bl _cm_escape_value
+    bl _view_cm_escape_value
     str x0, [sp, #16]
     str x1, [sp, #24]
     str x2, [sp, #32]
@@ -1329,15 +1330,15 @@ FN _attrs_merge
     ldr x2, [x24, #ENT_KEY + SLOT_A]
     ldr x3, [x24, #ENT_KEY + SLOT_B]
     mov x0, x22
-    bl _arr_slot
+    bl _core_arr_slot
     ldr x1, [sp, #16]
     ldr x2, [sp, #24]
     ldr x3, [sp, #32]
-    bl _cm_store
+    bl _view_cm_store
     b 1b
 2:  mov x0, x22
     mov x1, x24
-    bl _cm_set_entry
+    bl _view_cm_set_entry
     b 1b
 5:  mov x23, #0                     // partition the bag
 6:  cbz x19, 20f
@@ -1348,12 +1349,12 @@ FN _attrs_merge
     add x23, x23, #1
     mov x0, x24
     LSTR x1, "class"
-    bl _cm_key_is
+    bl _view_cm_key_is
     mov x25, #0                     // style?
     cbnz x0, 8f
     mov x0, x24
     LSTR x1, "style"
-    bl _cm_key_is
+    bl _view_cm_key_is
     mov x25, #1
     cbnz x0, 8f
     mov x25, #0
@@ -1361,35 +1362,35 @@ FN _attrs_merge
     ldr x2, [x24, #ENT_KEY + SLOT_A]
     ldr x3, [x24, #ENT_KEY + SLOT_B]
     mov x0, x22
-    bl _arr_find
+    bl _core_arr_find
     cbz x0, 7f
     bl _cm_is_append
     cbnz x0, 8f
 7:  ldr x0, [sp, #8]                // not appendable
     mov x1, x24
-    bl _cm_set_entry
+    bl _view_cm_set_entry
     b 6b
 8:  // appendable: implode(' ', array_unique(array_filter([default, value])))
     ldr x1, [x24, #ENT_KEY + SLOT_T]
     ldr x2, [x24, #ENT_KEY + SLOT_A]
     ldr x3, [x24, #ENT_KEY + SLOT_B]
     mov x0, x22
-    bl _arr_find
+    bl _core_arr_find
     mov x26, #0                     // default (ptr, len) in x26/x27
     mov x27, #0
     mov x28, #0                     // default kept?
     cbz x0, 10f
     mov x1, x21
-    bl _cm_resolve_default
+    bl _view_cm_resolve_default
     str x0, [sp, #16]
     str x1, [sp, #24]
     str x2, [sp, #32]
-    bl _val_truthy
+    bl _core_val_truthy
     mov x28, x0
     ldr x0, [sp, #16]
     ldr x1, [sp, #24]
     ldr x2, [sp, #32]
-    bl _val_to_str
+    bl _core_val_to_str
     mov x26, x0
     mov x27, x1
     ldr x9, [sp, #16]               // a string default gets its ';'
@@ -1408,7 +1409,7 @@ FN _attrs_merge
     str x0, [sp, #16]
     str x1, [sp, #24]
     str x2, [sp, #32]
-    bl _val_to_str
+    bl _core_val_to_str
     str x0, [sp, #40]
     str x1, [sp, #48]
     cbz x25, 11f
@@ -1421,14 +1422,14 @@ FN _attrs_merge
 11: ldr x0, [sp, #16]
     ldr x1, [sp, #24]
     ldr x2, [sp, #32]
-    bl _val_truthy
+    bl _core_val_truthy
     str x0, [sp, #56]               // value kept?
 12: TLDG x9, T_res_len
     str x9, [sp, #16]               // build the joined string
     cbz x28, 13f
     mov x0, x26
     mov x1, x27
-    bl _echo
+    bl _http_echo
 13: ldr x9, [sp, #56]
     cbz x9, 15f
     cbz x28, 14f
@@ -1438,16 +1439,16 @@ FN _attrs_merge
     cmp x27, x2
     b.ne 131f
     mov x2, x27
-    bl _mem_eq
+    bl _core_mem_eq
     cbnz x0, 15f
 131: LSTR x0, " "
     mov x1, #1
-    bl _echo
+    bl _http_echo
 14: ldr x0, [sp, #40]
     ldr x1, [sp, #48]
-    bl _echo
+    bl _http_echo
 15: ldr x0, [sp, #16]
-    bl _capture_from
+    bl _view_capture_from
     mov x4, x1
     mov x3, x0
     ldr x0, [sp, #0]
@@ -1457,14 +1458,14 @@ FN _attrs_merge
     str x3, [sp, #40]
     str x4, [sp, #48]
     ldr x3, [x9, #ENT_KEY + SLOT_B]
-    bl _arr_slot
+    bl _core_arr_slot
     mov x1, #V_STR
     ldr x2, [sp, #40]
     ldr x3, [sp, #48]
-    bl _cm_store
+    bl _view_cm_store
     b 6b
 20: mov x0, #8                      // array_merge(defaults, appendables + others)
-    bl _arr_new
+    bl _core_arr_new
     mov x26, x0
     mov x23, #0
 21: ldr x9, [x22, #ARR_COUNT]
@@ -1474,7 +1475,7 @@ FN _attrs_merge
     add x23, x23, #1
     add x0, x24, #ENT_VAL
     mov x1, x21
-    bl _cm_resolve_default
+    bl _view_cm_resolve_default
     str x0, [sp, #16]
     str x1, [sp, #24]
     str x2, [sp, #32]
@@ -1482,11 +1483,11 @@ FN _attrs_merge
     ldr x2, [x24, #ENT_KEY + SLOT_A]
     ldr x3, [x24, #ENT_KEY + SLOT_B]
     mov x0, x26
-    bl _arr_slot
+    bl _core_arr_slot
     ldr x1, [sp, #16]
     ldr x2, [sp, #24]
     ldr x3, [sp, #32]
-    bl _cm_store
+    bl _view_cm_store
     b 21b
 23: ldr x0, [sp, #0]
     mov x1, x26
@@ -1507,7 +1508,7 @@ Lmerge_finish:
     ret
 1:  LSTR x2, ";"
     mov x3, #1
-    b _cm_concat
+    b _view_cm_concat
 
 // copy every entry of ARR x0 into ARR x1
 Lmerge_into:
@@ -1525,7 +1526,7 @@ Lmerge_into:
     add x21, x21, #1
     mov x0, x20
     mov x1, x22
-    bl _cm_set_entry
+    bl _view_cm_set_entry
     b 1b
 9:  ldp x19, x20, [sp, #16]
     ldp x21, x22, [sp, #32]
@@ -1539,9 +1540,9 @@ Lbag_result:
     mov x1, #OBJ_ATTRS
     ret
 
-// ARR _cm_keys_of(argv, argc) — the keys argument: an array's values, or
+// ARR _view_cm_keys_of(argv, argc) — the keys argument: an array's values, or
 // the arguments themselves (Arr::wrap / func_get_args)
-FN _cm_keys_of
+FN _view_cm_keys_of
     ENTER
     mov x19, x0
     mov x20, x1
@@ -1552,31 +1553,31 @@ FN _cm_keys_of
     ldr x0, [x19, #SLOT_A]
     LEAVE
 5:  mov x0, #8
-    bl _arr_new
+    bl _core_arr_new
     mov x21, x0
     mov x22, #0
 6:  cmp x22, x20
     b.hs 8f
     mov x0, x21
-    bl _arr_push
+    bl _core_arr_push
     mov x9, #SLOT_SIZE
     madd x9, x22, x9, x19
     ldr x1, [x9, #SLOT_T]
     ldr x2, [x9, #SLOT_A]
     ldr x3, [x9, #SLOT_B]
-    bl _cm_store
+    bl _view_cm_store
     add x22, x22, #1
     b 6b
 8:  mov x0, x21
     LEAVE
 
-// bool _cm_in_values(ARR, entry) — the entry's key equals one of the ARR's
+// bool _view_cm_in_values(ARR, entry) — the entry's key equals one of the ARR's
 // values (as strings)
-FN _cm_in_values
+FN _view_cm_in_values
     ENTER
     mov x19, x0
     mov x0, x1
-    bl _cm_key_str
+    bl _view_cm_key_str
     mov x20, x0
     mov x21, x1
     mov x22, #0
@@ -1588,24 +1589,24 @@ FN _cm_in_values
     ldr x0, [x23, #ENT_VAL + SLOT_T]
     ldr x1, [x23, #ENT_VAL + SLOT_A]
     ldr x2, [x23, #ENT_VAL + SLOT_B]
-    bl _val_to_str
+    bl _core_val_to_str
     cmp x1, x21
     b.ne 1b
     mov x1, x20
     mov x2, x21
-    bl _mem_eq
+    bl _core_mem_eq
     cbz x0, 1b
     mov x0, #1
     LEAVE
 8:  mov x0, #0
     LEAVE
 
-// bool _cm_starts_any(ARR needles, entry) — Str::startsWith(key, needles)
-FN _cm_starts_any
+// bool _view_cm_starts_any(ARR needles, entry) — Str::startsWith(key, needles)
+FN _view_cm_starts_any
     ENTER
     mov x19, x0
     mov x0, x1
-    bl _cm_key_str
+    bl _view_cm_key_str
     mov x20, x0
     mov x21, x1
     mov x22, #0
@@ -1617,32 +1618,32 @@ FN _cm_starts_any
     ldr x0, [x23, #ENT_VAL + SLOT_T]
     ldr x1, [x23, #ENT_VAL + SLOT_A]
     ldr x2, [x23, #ENT_VAL + SLOT_B]
-    bl _val_to_str
+    bl _core_val_to_str
     cbz x1, 1b                      // "" never matches
     cmp x1, x21
     b.hi 1b
     mov x2, x1
     mov x1, x0
     mov x0, x20
-    bl _mem_eq
+    bl _core_mem_eq
     cbz x0, 1b
     mov x0, #1
     LEAVE
 8:  mov x0, #0
     LEAVE
 
-// (t, a, b) _cm_filter(recv, argv, argc, mode) — a new bag with the entries
+// (t, a, b) _view_cm_filter(recv, argv, argc, mode) — a new bag with the entries
 // that pass: 0 only(keys), 1 except(keys), 2 whereStartsWith, 3 whereDoesntStartWith
-FN _cm_filter
+FN _view_cm_filter
     ENTER
     ldr x19, [x0, #SLOT_B]          // bag
     mov x20, x3
     mov x0, x1
     mov x1, x2
-    bl _cm_keys_of
+    bl _view_cm_keys_of
     mov x21, x0
     mov x0, #8
-    bl _arr_new
+    bl _core_arr_new
     mov x22, x0
     mov x23, #0
 1:  ldr x9, [x19, #ARR_COUNT]
@@ -1654,36 +1655,36 @@ FN _cm_filter
     mov x1, x24
     cmp x20, #2
     b.hs 2f
-    bl _cm_in_values
+    bl _view_cm_in_values
     b 3f
-2:  bl _cm_starts_any
+2:  bl _view_cm_starts_any
 3:  and x9, x20, #1                 // modes 1 and 3 negate
     eor x0, x0, x9
     cbz x0, 1b
     mov x0, x22
     mov x1, x24
-    bl _cm_set_entry
+    bl _view_cm_set_entry
     b 1b
 8:  mov x0, x22
     bl Lbag_result
     LEAVE
 
 // --- methods: (t, a, b) handler(recv_slot, argv, argc) -----------------------
-FN _am_only
+FN _view_am_only
     mov x3, #0
-    b _cm_filter
-FN _am_except
+    b _view_cm_filter
+FN _view_am_except
     mov x3, #1
-    b _cm_filter
-FN _am_where_starts_with
+    b _view_cm_filter
+FN _view_am_where_starts_with
     mov x3, #2
-    b _cm_filter
-FN _am_where_doesnt_start_with
+    b _view_cm_filter
+FN _view_am_where_doesnt_start_with
     mov x3, #3
-    b _cm_filter
+    b _view_cm_filter
 
 // $attributes->merge(array $defaults = [], $escape = true)
-FN _am_merge
+FN _view_am_merge
     ENTER
     ldr x19, [x0, #SLOT_B]
     mov x20, #0                     // defaults
@@ -1699,20 +1700,20 @@ FN _am_merge
     ldr x9, [x1, #SLOT_SIZE + SLOT_B]
     ldr x1, [x1, #SLOT_SIZE + SLOT_A]
     mov x2, x9
-    bl _val_truthy
+    bl _core_val_truthy
     mov x21, x0
 2:  mov x0, x19
     mov x1, x20
     mov x2, x21
-    bl _attrs_merge
+    bl _view_attrs_merge
     bl Lbag_result
     LEAVE
 
 // $attributes->class($list) / ->style($list): merge([name => css])
-FN _am_class
+FN _view_am_class
     mov x3, #0
     b Lam_css
-FN _am_style
+FN _view_am_style
     mov x3, #1
 Lam_css:
     ENTER
@@ -1728,11 +1729,11 @@ Lam_css:
 1:  mov x1, x9
     mov x2, x10
     mov x3, x20
-    bl _cm_css
+    bl _view_cm_css
     mov x21, x0
     mov x22, x1
     mov x0, #1
-    bl _arr_new
+    bl _core_arr_new
     mov x23, x0
     mov x3, #V_STR
     mov x4, x21
@@ -1741,19 +1742,19 @@ Lam_css:
     cbz x20, 2f
     LSTR x1, "style"
 2:  mov x2, #5
-    bl _cm_set
+    bl _view_cm_set
     mov x0, x19
     mov x1, x23
     mov x2, #1
-    bl _attrs_merge
+    bl _view_attrs_merge
     bl Lbag_result
     LEAVE
 
 // $attributes->has(...$keys) / ->hasAny(...$keys)
-FN _am_has
+FN _view_am_has
     mov x3, #0
     b Lam_has
-FN _am_has_any
+FN _view_am_has_any
     mov x3, #1
 Lam_has:
     ENTER
@@ -1761,7 +1762,7 @@ Lam_has:
     mov x20, x3
     mov x0, x1
     mov x1, x2
-    bl _cm_keys_of
+    bl _view_cm_keys_of
     mov x21, x0
     mov x22, #0
 1:  ldr x9, [x21, #ARR_COUNT]
@@ -1773,7 +1774,7 @@ Lam_has:
     ldr x2, [x23, #ENT_VAL + SLOT_A]
     ldr x3, [x23, #ENT_VAL + SLOT_B]
     mov x0, x19
-    bl _arr_find
+    bl _core_arr_find
     cmp x0, #0
     cset x0, ne
     cmp x0, x20                     // has: stop at a miss; hasAny: at a hit
@@ -1786,7 +1787,7 @@ Lam_has:
     LEAVE
 
 // $attributes->get($key, $default = null)
-FN _am_get
+FN _view_am_get
     ENTER
     ldr x19, [x0, #SLOT_B]
     mov x20, x1
@@ -1796,7 +1797,7 @@ FN _am_get
     ldr x2, [x20, #SLOT_A]
     ldr x3, [x20, #SLOT_B]
     mov x0, x19
-    bl _arr_find
+    bl _core_arr_find
     cbz x0, 7f
     ldr x9, [x0, #SLOT_T]           // ?? : null counts as missing
     cmp x9, #V_NULL
@@ -1817,7 +1818,7 @@ FN _am_get
     LEAVE
 
 // $attributes->first($default = null)
-FN _am_first
+FN _view_am_first
     ldr x9, [x0, #SLOT_B]
     ldr x10, [x9, #ARR_COUNT]
     cbz x10, 1f
@@ -1837,12 +1838,12 @@ FN _am_first
     ret
 
 // $attributes->prepends($value) — an AppendableAttributeValue
-FN _am_prepends
+FN _view_am_prepends
     ENTER
     mov x19, x1
     mov x20, x2
     mov x0, #SLOT_SIZE
-    bl _arena_alloc
+    bl _core_arena_alloc
     cbz x0, 8f
     mov x21, x0
     stp xzr, xzr, [x0]
@@ -1851,7 +1852,7 @@ FN _am_prepends
     ldr x1, [x19, #SLOT_T]
     ldr x2, [x19, #SLOT_A]
     ldr x3, [x19, #SLOT_B]
-    bl _cm_store
+    bl _view_cm_store
 1:  mov x0, #V_OBJECT
     mov x1, #OBJ_APPEND
     mov x2, x21
@@ -1862,16 +1863,16 @@ FN _am_prepends
     LEAVE
 
 // $attributes->isEmpty() / ->isNotEmpty(): trim((string) $this) === ''
-FN _am_is_empty
+FN _view_am_is_empty
     mov x3, #1
     b Lam_empty
-FN _am_is_not_empty
+FN _view_am_is_not_empty
     mov x3, #0
 Lam_empty:
     ENTER
     mov x19, x3
     ldr x0, [x0, #SLOT_B]
-    bl _attrs_to_str
+    bl _view_attrs_to_str
     cmp x1, #0
     cset x1, eq
     eor x1, x1, x19
@@ -1881,20 +1882,20 @@ Lam_empty:
     LEAVE
 
 // $attributes->toHtml() — the string form, as a plain string
-FN _am_to_html
+FN _view_am_to_html
     ENTER
     ldr x0, [x0, #SLOT_B]
-    bl _attrs_to_str
+    bl _view_attrs_to_str
     mov x2, x1
     mov x1, x0
     mov x0, #V_STR
     LEAVE
 
 // $attributes->all() / ->getAttributes() — the array
-FN _am_all
+FN _view_am_all
     ENTER
     ldr x0, [x0, #SLOT_B]
-    bl _arr_clone
+    bl _core_arr_clone
     mov x1, x0
     mov x0, #V_ARRAY
     mov x2, #0
@@ -1902,13 +1903,13 @@ FN _am_all
 
 // --- slots (OBJ_SLOT) -----------------------------------------------------------
 // $slot->isEmpty() / ->isNotEmpty() / ->toHtml()
-FN _sm_is_empty
+FN _view_sm_is_empty
     ldr x9, [x0, #SLOT_B]
     ldr x9, [x9, #CSLOT_LEN]
     cmp x9, #0
     cset x1, eq
     b 1f
-FN _sm_is_not_empty
+FN _view_sm_is_not_empty
     ldr x9, [x0, #SLOT_B]
     ldr x9, [x9, #CSLOT_LEN]
     cmp x9, #0
@@ -1916,14 +1917,14 @@ FN _sm_is_not_empty
 1:  mov x0, #V_BOOL
     mov x2, #0
     ret
-FN _sm_to_html
+FN _view_sm_to_html
     ldr x9, [x0, #SLOT_B]
     ldp x1, x2, [x9, #CSLOT_PTR]
     mov x0, #V_STR
     ret
 
 // $slot->attributes — property getter (instance = CSLOT*)
-FN _sp_attributes
+FN _view_sp_attributes
     ldr x2, [x0, #CSLOT_ATTRS]
     mov x0, #V_OBJECT
     mov x1, #OBJ_ATTRS
@@ -1932,13 +1933,13 @@ FN _sp_attributes
 // ---------------------------------------------------------------------------
 //  Rendering a component
 // ---------------------------------------------------------------------------
-// cursor _comp_tag(at, end) — the renderer met a '<': render the component
+// cursor _view_comp_tag(at, end) — the renderer met a '<': render the component
 // or slot tag there and return where to continue, or 0 if it is not one
-FN _comp_tag
+FN _view_comp_tag
     ENTER
     mov x19, x0
     mov x20, x1
-    bl _comp_tag_at
+    bl _view_comp_tag_at
     cmp x0, #TK_OPEN
     b.eq 1f
     cmp x0, #TK_SELF
@@ -1949,15 +1950,15 @@ FN _comp_tag
     LEAVE
 1:  mov x0, x19
     mov x1, x20
-    bl _comp_component
+    bl _view_comp_component
     LEAVE
 2:  mov x0, x19
     mov x1, x20
-    bl _comp_slot
+    bl _view_comp_slot
     LEAVE
 
-// entry|0 _cm_registry(name_ptr, name_len) — a class component
-FN _cm_registry
+// entry|0 _view_cm_registry(name_ptr, name_len) — a class component
+FN _view_cm_registry
     ENTER
     mov x19, x0
     mov x20, x1
@@ -1967,7 +1968,7 @@ FN _cm_registry
     ldr x2, [x21]
     mov x0, x19
     mov x1, x20
-    bl _slice_eq_cstr
+    bl _core_slice_eq_cstr
     cbnz x0, 9f
     add x21, x21, #REG_ENTRY
     b 1b
@@ -1975,9 +1976,9 @@ FN _cm_registry
 9:  mov x0, x21
     LEAVE
 
-// bool _cm_in_list(list_cstr, ptr, len) — ptr..len is one of the
+// bool _view_cm_in_list(list_cstr, ptr, len) — ptr..len is one of the
 // comma-separated names
-FN _cm_in_list
+FN _view_cm_in_list
     ENTER
     mov x19, x0
     mov x20, x1
@@ -1997,7 +1998,7 @@ FN _cm_in_list
     mov x0, x19
     mov x1, x20
     mov x2, x21
-    bl _mem_eq
+    bl _core_mem_eq
     cbnz x0, 9f
 4:  ldrb w9, [x22]
     mov x19, x22
@@ -2007,9 +2008,9 @@ FN _cm_in_list
 8:  mov x0, #0
 9:  LEAVE
 
-// (ptr, len) _cm_anon_view(name_ptr, name_len) — an anonymous component's
+// (ptr, len) _view_cm_anon_view(name_ptr, name_len) — an anonymous component's
 // view: components/<name>, then <name>/index, then <name>/<last segment>
-FN _cm_anon_view
+FN _view_cm_anon_view
     ENTER
     mov x19, x0
     mov x20, x1
@@ -2017,7 +2018,7 @@ FN _cm_anon_view
     mov x1, #11
     mov x2, x19
     mov x3, x20
-    bl _cm_concat
+    bl _view_cm_concat
     mov x21, x0
     mov x22, x1
     bl _view_load
@@ -2026,7 +2027,7 @@ FN _cm_anon_view
     mov x1, x22
     LSTR x2, ".index"
     mov x3, #6
-    bl _cm_concat
+    bl _view_cm_concat
     bl _view_load
     cbnz x0, 9f
     mov x23, x20                    // the last '.' segment
@@ -2041,19 +2042,19 @@ FN _cm_anon_view
     mov x1, x22
     LSTR x2, "."
     mov x3, #1
-    bl _cm_concat
+    bl _view_cm_concat
     add x2, x19, x23
     sub x3, x20, x23
-    bl _cm_concat
+    bl _view_cm_concat
     bl _view_load
 9:  LEAVE
 
-// (data, bag) _cm_build(list, count, params_cstr|0, all_bound) — evaluate
+// (data, bag) _view_cm_build(list, count, params_cstr|0, all_bound) — evaluate
 // a tag's attributes in the current scope. Anonymous components (params 0)
 // get every attribute as data (camelCase keys) and in the bag; a class
 // component's constructor parameters are data only, the rest bag only.
 // Bound values are sanitized in the bag (all of them when all_bound).
-FN _cm_build
+FN _view_cm_build
     ENTER
     sub sp, sp, #48
     mov x19, x0
@@ -2061,10 +2062,10 @@ FN _cm_build
     mov x21, x2
     mov x22, x3
     mov x0, #8
-    bl _arr_new
+    bl _core_arr_new
     mov x23, x0                     // data
     mov x0, #8
-    bl _arr_new
+    bl _core_arr_new
     mov x24, x0                     // bag
     mov x25, #0
 1:  cmp x25, x20
@@ -2076,12 +2077,12 @@ FN _cm_build
     cmp x9, #AK_SKIP
     b.eq 1b
     mov x0, x26
-    bl _cm_value
+    bl _view_cm_value
     str x0, [sp, #0]
     str x1, [sp, #8]
     str x2, [sp, #16]
     ldp x0, x1, [x26, #AT_NAME]
-    bl _cm_camel
+    bl _view_cm_camel
     str x0, [sp, #24]
     str x1, [sp, #32]
     mov x27, #1                     // to data?
@@ -2089,7 +2090,7 @@ FN _cm_build
     mov x2, x1
     mov x1, x0
     mov x0, x21
-    bl _cm_in_list
+    bl _view_cm_in_list
     mov x27, x0
 2:  cbz x27, 3f
     mov x0, x23
@@ -2098,7 +2099,7 @@ FN _cm_build
     ldr x3, [sp, #0]
     ldr x4, [sp, #8]
     ldr x5, [sp, #16]
-    bl _cm_set
+    bl _view_cm_set
     cbnz x21, 1b                    // class component: data only
 3:  ldr x0, [sp, #0]
     ldr x1, [sp, #8]
@@ -2109,19 +2110,19 @@ FN _cm_build
     b.eq 5f
     cmp x9, #AK_BOOL
     b.eq 5f
-4:  bl _cm_sanitize
+4:  bl _view_cm_sanitize
 5:  mov x3, x0
     mov x4, x1
     mov x5, x2
     ldp x1, x2, [x26, #AT_NAME]
     mov x0, x24
-    bl _cm_set
+    bl _view_cm_set
     b 1b
 20: // {{ $attributes }} forwarded: the parent bag merged with ours
     mov x0, x24
     LSTR x1, "attributes"
     mov x2, #10
-    bl _cm_find
+    bl _view_cm_find
     cbz x0, 29f
     ldr x9, [x0, #SLOT_T]
     ldr x10, [x0, #SLOT_A]
@@ -2131,7 +2132,7 @@ FN _cm_build
     b.ne 29f
     ldr x26, [x0, #SLOT_B]          // the parent bag
     mov x0, #8
-    bl _arr_new
+    bl _core_arr_new
     mov x27, x0                     // ours, without "attributes"
     mov x25, #0
 21: ldr x9, [x24, #ARR_COUNT]
@@ -2141,51 +2142,51 @@ FN _cm_build
     add x25, x25, #1
     mov x0, x28
     LSTR x1, "attributes"
-    bl _cm_key_is
+    bl _view_cm_key_is
     cbnz x0, 21b
     mov x0, x27
     mov x1, x28
-    bl _cm_set_entry
+    bl _view_cm_set_entry
     b 21b
 22: mov x0, x26
     mov x1, x27
     mov x2, #0
-    bl _attrs_merge
+    bl _view_attrs_merge
     mov x24, x0
 29: mov x0, x23
     mov x1, x24
     LEAVE_SP
 
-// CSLOT* _cm_new_slot(ptr, len, attrs ARR|0)
-FN _cm_new_slot
+// CSLOT* _view_cm_new_slot(ptr, len, attrs ARR|0)
+FN _view_cm_new_slot
     ENTER
     mov x19, x0
     mov x20, x1
     mov x21, x2
     cbnz x21, 1f
     mov x0, #1
-    bl _arr_new
+    bl _core_arr_new
     mov x21, x0
 1:  mov x0, #CSLOT_SIZE
-    bl _arena_alloc
+    bl _core_arena_alloc
     cbz x0, 9f
     stp x19, x20, [x0, #CSLOT_PTR]
     str x21, [x0, #CSLOT_ATTRS]
 9:  LEAVE
 
-// (ptr, len) _cm_render_body(ptr, len) — render a tag's body and take the
+// (ptr, len) _view_cm_render_body(ptr, len) — render a tag's body and take the
 // output, trimmed (ob_start() ... trim(ob_get_clean()))
-FN _cm_render_body
+FN _view_cm_render_body
     ENTER
     TLDG x19, T_res_len
-    bl _render
+    bl _view_render
     mov x0, x19
-    bl _capture_from
-    bl _trim
+    bl _view_capture_from
+    bl _core_trim
     LEAVE
 
-// cursor _comp_component(at, end) — <x-name ...> ... </x-name> or <x-name/>
-FN _comp_component
+// cursor _view_comp_component(at, end) — <x-name ...> ... </x-name> or <x-name/>
+FN _view_comp_component
     ENTER
     sub sp, sp, #112
     mov x19, x0
@@ -2202,7 +2203,7 @@ FN _comp_component
     b.eq 2f
     mov x0, x27                     // the matching closing tag
     mov x1, x20
-    bl _comp_find_close
+    bl _view_comp_find_close
     cbz x0, 90f
     mov x25, x27
     sub x26, x0, x27
@@ -2210,13 +2211,13 @@ FN _comp_component
     str x27, [sp, #96]
     add x1, x25, x26                // "?>" eats the newline after the tag
     mov x0, x25
-    bl _skip_nl
+    bl _view_skip_nl
     add x26, x25, x26
     sub x26, x26, x0
     mov x25, x0
 2:  mov x0, x23
     mov x1, x24
-    bl _comp_parse_attrs
+    bl _view_comp_parse_attrs
     mov x28, x0
     str x1, [sp, #0]                // count
     str xzr, [sp, #80]              // all bound (dynamic)
@@ -2226,7 +2227,7 @@ FN _comp_component
     mov x0, x21
     mov x1, x22
     LSTR x2, "dynamic-component"
-    bl _slice_eq_cstr
+    bl _core_slice_eq_cstr
     cbz x0, 4f
     mov x23, #0                     // <x-dynamic-component component="...">
 3:  ldr x9, [sp, #0]
@@ -2237,11 +2238,11 @@ FN _comp_component
     add x23, x23, #1
     ldp x0, x1, [x24, #AT_NAME]
     LSTR x2, "component"
-    bl _slice_eq_cstr
+    bl _core_slice_eq_cstr
     cbz x0, 3b
     mov x0, x24
-    bl _cm_value
-    bl _val_to_str
+    bl _view_cm_value
+    bl _core_val_to_str
     mov x21, x0
     mov x22, x1
     mov x9, #AK_SKIP
@@ -2250,12 +2251,12 @@ FN _comp_component
     str x9, [sp, #80]
 4:  mov x0, x21                     // a class, or an anonymous view?
     mov x1, x22
-    bl _cm_registry
+    bl _view_cm_registry
     str x0, [sp, #24]
     cbnz x0, 5f
     mov x0, x21
     mov x1, x22
-    bl _cm_anon_view
+    bl _view_cm_anon_view
     str x0, [sp, #32]
     str x1, [sp, #40]
     cbz x0, 85f
@@ -2265,24 +2266,24 @@ FN _comp_component
     cbz x2, 6f
     ldr x2, [x2, #16]               // constructor parameters
 6:  ldr x3, [sp, #80]
-    bl _cm_build
+    bl _view_cm_build
     str x0, [sp, #8]                // data
     str x1, [sp, #16]               // bag
-    bl _cm_push                     // startComponent()
+    bl _view_cm_push                     // startComponent()
     mov x0, #0                      // the default slot: the rendered body
     mov x1, #0
     cbz x25, 7f
     mov x0, x25
     mov x1, x26
-    bl _cm_render_body
+    bl _view_cm_render_body
 7:  mov x2, #0
-    bl _cm_new_slot
+    bl _view_cm_new_slot
     str x0, [sp, #56]
-    bl _cm_pop                      // renderComponent()
+    bl _view_cm_pop                      // renderComponent()
     str x0, [sp, #48]               // named slots
     ldr x0, [sp, #8]
-    bl _cm_cur_push
-    bl _view_frame_push_isolated
+    bl _view_cm_cur_push
+    bl _lang_view_frame_push_isolated
     str x0, [sp, #64]
     str x1, [sp, #72]
     ldr x9, [sp, #24]
@@ -2296,10 +2297,10 @@ FN _comp_component
     mov x2, #V_STR
     mov x3, x21
     mov x4, x22
-    bl _cm_bind
+    bl _view_cm_bind
     cbz x23, 12f                    // shouldRender() false
     mov x0, x23
-    bl _str_len
+    bl _core_str_len
     mov x1, x0
     mov x0, x23
     bl _view_load
@@ -2309,12 +2310,12 @@ FN _comp_component
     LSTR x0, "View not found for component"
     mov x1, x21
     mov x2, x22
-    bl _cm_report
+    bl _core_cm_report
     b 12f
 10: ldr x0, [sp, #8]                // anonymous: forwarded attributes,
     LSTR x1, "attributes"           // then the data, as variables
     mov x2, #10
-    bl _cm_find
+    bl _view_cm_find
     cbz x0, 11f
     ldr x9, [x0, #SLOT_T]
     ldr x10, [x0, #SLOT_A]
@@ -2323,47 +2324,47 @@ FN _comp_component
     cmp x10, #OBJ_ATTRS
     b.ne 11f
     ldr x0, [x0, #SLOT_B]
-    bl _cm_bind_arr
+    bl _view_cm_bind_arr
 11: ldr x0, [sp, #8]
-    bl _cm_bind_arr
+    bl _view_cm_bind_arr
 12: LSTR x0, "attributes"
     mov x1, #10
     mov x2, #V_OBJECT
     mov x3, #OBJ_ATTRS
     ldr x4, [sp, #16]
-    bl _cm_bind
+    bl _view_cm_bind
     LSTR x0, "slot"
     mov x1, #4
     mov x2, #V_OBJECT
     mov x3, #OBJ_SLOT
     ldr x4, [sp, #56]
-    bl _cm_bind
+    bl _view_cm_bind
     ldr x0, [sp, #48]
-    bl _cm_bind_arr
+    bl _view_cm_bind_arr
     ldr x0, [sp, #32]
     cbz x0, 13f
     ldr x1, [sp, #40]
-    bl _render_file
+    bl _view_render_file
 13: ldr x0, [sp, #64]
     ldr x1, [sp, #72]
-    bl _view_frame_pop_isolated
-    bl _cm_cur_pop
+    bl _lang_view_frame_pop_isolated
+    bl _view_cm_cur_pop
     b 80f
 85: LSTR x0, "Unable to locate a class or view for component"
     mov x1, x21
     mov x2, x22
-    bl _cm_report
+    bl _core_cm_report
 80: ldr x0, [sp, #96]
     TSTG x0, T_last_tag_end, x9
     mov x1, x20
-    bl _skip_nl
+    bl _view_skip_nl
     LEAVE_SP
 90: mov x0, #0
     LEAVE_SP
 
-// cursor _comp_slot(at, end) — <x-slot:name ...> or <x-slot name="..."> in a
+// cursor _view_comp_slot(at, end) — <x-slot:name ...> or <x-slot name="..."> in a
 // component's body: rendered now, handed to the component
-FN _comp_slot
+FN _view_comp_slot
     ENTER
     sub sp, sp, #48
     mov x19, x0
@@ -2374,13 +2375,13 @@ FN _comp_slot
     ldr x25, [x9, #TG_AFTER]
     mov x0, x25
     mov x1, x20
-    bl _comp_find_close
+    bl _view_comp_find_close
     cbz x0, 90f
     mov x26, x0                     // contents end
     mov x27, x1                     // after </x-slot>
     mov x0, x23
     mov x1, x24
-    bl _comp_parse_attrs
+    bl _view_comp_parse_attrs
     mov x28, x0
     str x1, [sp, #0]
     LSTR x9, "slot"                 // the slot's name
@@ -2398,7 +2399,7 @@ FN _comp_slot
     cbz x0, 5f
     ldr x0, [sp, #8]
     ldr x1, [sp, #16]
-    bl _cm_camel
+    bl _view_cm_camel
     str x0, [sp, #8]
     str x1, [sp, #16]
     b 5f
@@ -2411,14 +2412,14 @@ FN _comp_slot
     add x23, x23, #1
     ldp x0, x1, [x24, #AT_NAME]
     LSTR x2, "name"
-    bl _slice_eq_cstr
+    bl _core_slice_eq_cstr
     cbz x0, 4b
     ldr x9, [x24, #AT_KIND]
     cmp x9, #AK_BOOL
     b.eq 4b
     mov x0, x24
-    bl _cm_value
-    bl _val_to_str
+    bl _view_cm_value
+    bl _core_val_to_str
     str x0, [sp, #8]
     str x1, [sp, #16]
     mov x9, #AK_SKIP
@@ -2427,16 +2428,16 @@ FN _comp_slot
     ldr x1, [sp, #0]
     mov x2, #0
     mov x3, #0
-    bl _cm_build
+    bl _view_cm_build
     str x1, [sp, #24]
     LSTR x0, " "                    // " @slot(...) "
     mov x1, #1
-    bl _echo
+    bl _http_echo
     mov x0, x25
     sub x1, x26, x25
-    bl _cm_render_body
+    bl _view_cm_render_body
     ldr x2, [sp, #24]
-    bl _cm_new_slot
+    bl _view_cm_new_slot
     mov x23, x0
     TLDG x9, T_comp_top               // into the innermost component's slots
     cbz x9, 8f
@@ -2448,18 +2449,18 @@ FN _comp_slot
     ldr x0, [x24, #CE_SLOTS]
     cbnz x0, 6f
     mov x0, #4
-    bl _arr_new
+    bl _core_arr_new
     str x0, [x24, #CE_SLOTS]
 6:  ldr x1, [sp, #8]
     ldr x2, [sp, #16]
     mov x3, #V_OBJECT
     mov x4, #OBJ_SLOT
     mov x5, x23
-    bl _cm_set
+    bl _view_cm_set
 8:  TSTG x27, T_last_tag_end, x9
     mov x0, x27
     mov x1, x20
-    bl _skip_nl
+    bl _view_skip_nl
     LEAVE_SP
 90: mov x0, #0
     LEAVE_SP
@@ -2477,8 +2478,8 @@ Lslot_has_dash:
     ret
 
 // --- the component stacks ---------------------------------------------------
-// void _cm_push(data) — a component whose body renders next
-FN _cm_push
+// void _view_cm_push(data) — a component whose body renders next
+FN _view_cm_push
     TLDG x9, T_comp_top
     cmp x9, #MAX_COMP
     b.hs 9f
@@ -2490,8 +2491,8 @@ FN _cm_push
     TSTG x9, T_comp_top, x10
     ret
 
-// slots|0 _cm_pop()
-FN _cm_pop
+// slots|0 _view_cm_pop()
+FN _view_cm_pop
     TLDG x9, T_comp_top
     mov x0, #0
     cbz x9, 9f
@@ -2504,8 +2505,8 @@ FN _cm_pop
     ldr x0, [x10, #CE_SLOTS]
 9:  ret
 
-// void _cm_cur_push(data) / _cm_cur_pop() — components whose view renders
-FN _cm_cur_push
+// void _view_cm_cur_push(data) / _view_cm_cur_pop() — components whose view renders
+FN _view_cm_cur_push
     TLDG x9, T_comp_cur_top
     cmp x9, #MAX_COMP
     b.hs 9f
@@ -2514,17 +2515,17 @@ FN _cm_cur_push
 9:  add x9, x9, #1
     TSTG x9, T_comp_cur_top, x10
     ret
-FN _cm_cur_pop
+FN _view_cm_cur_pop
     TLDG x9, T_comp_cur_top
     cbz x9, 9f
     sub x9, x9, #1
     TSTG x9, T_comp_cur_top, x10
 9:  ret
 
-// slot|0 _cm_consume(key_ptr, key_len) — getConsumableComponentData(): the
+// slot|0 _view_cm_consume(key_ptr, key_len) — getConsumableComponentData(): the
 // rendering components' data (innermost first), then the enclosing
 // components that are still collecting their bodies
-FN _cm_consume
+FN _view_cm_consume
     ENTER
     mov x19, x0
     mov x20, x1
@@ -2538,7 +2539,7 @@ FN _cm_consume
     ldr x0, [x9, x21, lsl #3]
     mov x1, x19
     mov x2, x20
-    bl _cm_find
+    bl _view_cm_find
     cbnz x0, 9f
     b 1b
 3:  TLDG x21, T_comp_top
@@ -2552,7 +2553,7 @@ FN _cm_consume
     ldr x0, [x9, #CE_DATA]
     mov x1, x19
     mov x2, x20
-    bl _cm_find
+    bl _view_cm_find
     cbnz x0, 9f
     b 4b
 8:  mov x0, #0
@@ -2576,7 +2577,7 @@ _cm_is_unset:
 // @props(['type' => 'info', 'message']) — declared props become variables
 // (attributes first, then the defaults) and leave $attributes; whatever
 // stays in $attributes is no longer a variable
-FN _bd_props
+FN _view_bd_props
     ENTER
     sub sp, sp, #32
     mov x20, x1
@@ -2584,13 +2585,13 @@ FN _bd_props
     ldr x0, [x9, #DT_ARGS]
     ldr x1, [x9, #DT_ALEN]
     cbz x0, 99f
-    bl _blade_eval
+    bl _view_blade_eval
     cmp x0, #V_ARRAY
     b.ne 99f
     mov x19, x1                     // the props
     LSTR x0, "attributes"           // $attributes ??= new ComponentAttributeBag
     mov x1, #10
-    bl _var_find
+    bl _lang_var_find
     mov x21, #0
     cbz x0, 1f
     ldr x9, [x0, #SLOT_T]
@@ -2602,10 +2603,10 @@ FN _bd_props
     ldr x21, [x0, #SLOT_B]
 1:  cbnz x21, 2f
     mov x0, #1
-    bl _arr_new
+    bl _core_arr_new
     mov x21, x0
 2:  mov x0, #8                      // the prop names, and their kebab-case
-    bl _arr_new
+    bl _core_arr_new
     mov x22, x0
     mov x23, #0
 3:  ldr x9, [x19, #ARR_COUNT]
@@ -2619,32 +2620,32 @@ FN _bd_props
     ldr x0, [x24, #ENT_VAL + SLOT_T]
     ldr x1, [x24, #ENT_VAL + SLOT_A]
     ldr x2, [x24, #ENT_VAL + SLOT_B]
-    bl _val_to_str
+    bl _core_val_to_str
     b 41f
 4:  mov x0, x24
-    bl _cm_key_str
+    bl _view_cm_key_str
 41: str x0, [sp, #0]
     str x1, [sp, #8]
     mov x0, x22
-    bl _arr_push
+    bl _core_arr_push
     mov x1, #V_STR
     ldr x2, [sp, #0]
     ldr x3, [sp, #8]
-    bl _cm_store
+    bl _view_cm_store
     ldr x0, [sp, #0]
     ldr x1, [sp, #8]
-    bl _cm_kebab
+    bl _view_cm_kebab
     str x0, [sp, #0]
     str x1, [sp, #8]
     mov x0, x22
-    bl _arr_push
+    bl _core_arr_push
     mov x1, #V_STR
     ldr x2, [sp, #0]
     ldr x3, [sp, #8]
-    bl _cm_store
+    bl _view_cm_store
     b 3b
 5:  mov x0, #8                      // split the bag
-    bl _arr_new
+    bl _core_arr_new
     mov x25, x0                     // the remaining attributes
     mov x23, #0
 6:  ldr x9, [x21, #ARR_COUNT]
@@ -2654,15 +2655,15 @@ FN _bd_props
     add x23, x23, #1
     mov x0, x22
     mov x1, x24
-    bl _cm_in_values
+    bl _view_cm_in_values
     cbnz x0, 7f
     mov x0, x25
     mov x1, x24
-    bl _cm_set_entry
+    bl _view_cm_set_entry
     b 6b
 7:  mov x0, x24                     // $$key = $$key ?? $value
-    bl _cm_key_str
-    bl _var_slot
+    bl _view_cm_key_str
+    bl _lang_var_slot
     mov x26, x0
     bl _cm_is_unset
     cbz x0, 6b
@@ -2670,14 +2671,14 @@ FN _bd_props
     ldr x1, [x24, #ENT_VAL + SLOT_T]
     ldr x2, [x24, #ENT_VAL + SLOT_A]
     ldr x3, [x24, #ENT_VAL + SLOT_B]
-    bl _cm_store
+    bl _view_cm_store
     b 6b
 8:  LSTR x0, "attributes"
     mov x1, #10
     mov x2, #V_OBJECT
     mov x3, #OBJ_ATTRS
     mov x4, x25
-    bl _cm_bind
+    bl _view_cm_bind
     mov x23, #0                     // the defaults
 9:  ldr x9, [x19, #ARR_COUNT]
     cmp x23, x9
@@ -2688,8 +2689,8 @@ FN _bd_props
     cmp x9, #V_STR
     b.ne 9b
     mov x0, x24
-    bl _cm_key_str
-    bl _var_slot
+    bl _view_cm_key_str
+    bl _lang_var_slot
     mov x26, x0
     bl _cm_is_unset
     cbz x0, 9b
@@ -2697,7 +2698,7 @@ FN _bd_props
     ldr x1, [x24, #ENT_VAL + SLOT_T]
     ldr x2, [x24, #ENT_VAL + SLOT_A]
     ldr x3, [x24, #ENT_VAL + SLOT_B]
-    bl _cm_store
+    bl _view_cm_store
     b 9b
 11: mov x23, #0                     // attributes are not variables
 12: ldr x9, [x25, #ARR_COUNT]
@@ -2706,24 +2707,24 @@ FN _bd_props
     ENTRY x24, x25, x23
     add x23, x23, #1
     mov x0, x24
-    bl _cm_key_str
+    bl _view_cm_key_str
     str x0, [sp, #0]
     str x1, [sp, #8]
-    bl _var_find
+    bl _lang_var_find
     cbz x0, 12b
     ldr x0, [sp, #0]
     ldr x1, [sp, #8]
-    bl _var_slot
+    bl _lang_var_slot
     mov x9, #V_UNDEF
     stp x9, xzr, [x0]
     str xzr, [x0, #16]
     b 12b
 99: mov x0, x20
-    bl _tok_next
+    bl _view_tok_next
     LEAVE_SP
 
 // @aware(['color' => 'gray']) — values from the enclosing components
-FN _bd_aware
+FN _view_bd_aware
     ENTER
     sub sp, sp, #48
     mov x20, x1
@@ -2731,7 +2732,7 @@ FN _bd_aware
     ldr x0, [x9, #DT_ARGS]
     ldr x1, [x9, #DT_ALEN]
     cbz x0, 99f
-    bl _blade_eval
+    bl _view_blade_eval
     cmp x0, #V_ARRAY
     b.ne 99f
     mov x19, x1
@@ -2745,7 +2746,7 @@ FN _bd_aware
     cmp x9, #V_STR
     b.ne 2f
     mov x0, x24                     // 'name' => default
-    bl _cm_key_str
+    bl _view_cm_key_str
     str x0, [sp, #0]
     str x1, [sp, #8]
     ldr x9, [x24, #ENT_VAL + SLOT_T]
@@ -2755,7 +2756,7 @@ FN _bd_aware
 2:  ldr x0, [x24, #ENT_VAL + SLOT_T] // 'name' (default null)
     ldr x1, [x24, #ENT_VAL + SLOT_A]
     ldr x2, [x24, #ENT_VAL + SLOT_B]
-    bl _val_to_str
+    bl _core_val_to_str
     str x0, [sp, #0]
     str x1, [sp, #8]
     mov x9, #V_NULL
@@ -2766,7 +2767,7 @@ FN _bd_aware
     str x11, [sp, #32]
     ldr x0, [sp, #0]
     ldr x1, [sp, #8]
-    bl _cm_consume
+    bl _view_cm_consume
     cbz x0, 4f
     ldr x9, [x0, #SLOT_T]
     ldr x10, [x0, #SLOT_A]
@@ -2779,8 +2780,8 @@ FN _bd_aware
     ldr x2, [sp, #16]
     ldr x3, [sp, #24]
     ldr x4, [sp, #32]
-    bl _cm_bind
+    bl _view_cm_bind
     b 1b
 99: mov x0, x20
-    bl _tok_next
+    bl _view_tok_next
     LEAVE_SP

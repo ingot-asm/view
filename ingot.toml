@@ -1,0 +1,32 @@
+# ingot/view — draft manifest (P1-0; PACKAGES.md "The manifest"). Read by
+# tools/modules.sh and tools/deps.sh while every package still lives in the
+# framework repository.
+name         = "ingot/view"
+version      = "0.1.0"
+description  = "The Blade-compatible template engine and its components."
+license      = "MIT"
+abi          = 1
+targets      = ["linux-x86_64", "linux-arm64", "darwin-arm64"]
+capabilities = []
+
+[require]
+"ingot/core" = "^0.1"
+"ingot/lang" = "^0.1"
+"ingot/http" = "^0.1"
+
+[require-dev]   # the test host: tinker, view:render, db:sql need the kernel
+"ingot/foundation" = "^0.1"
+"ingot/collections" = "^0.1"   # the Blade cases render collections,
+"ingot/session"     = "^0.1"   # the session, CSRF fields, flash and old input,
+"ingot/validation"  = "^0.1"   # $errors,
+"ingot/auth"        = "^0.1"   # @auth / @guest,
+"ingot/translation" = "^0.1"   # @lang, __() and trans_choice
+
+[build]
+sources = ["src"]
+headers = ["include"]   # include/arch/<arch>/ too, when present
+tvars   = "include/view/tvars.inc"
+
+[test]
+run = "tests/blade/run.sh"
+app = "tests/app"   # the Blade fixtures' class component (x-greeting) and users table

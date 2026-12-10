@@ -4,54 +4,54 @@
 // ============================================================================
 .include "ingot.inc"
 
-.globl _lp_index, _lp_iteration, _lp_remaining, _lp_count, _lp_depth
-.globl _lp_first, _lp_last, _lp_even, _lp_odd, _lp_parent
+.globl _view_lp_index, _view_lp_iteration, _view_lp_remaining, _view_lp_count, _view_lp_depth
+.globl _view_lp_first, _view_lp_last, _view_lp_even, _view_lp_odd, _view_lp_parent
 SECTION_TEXT
 .p2align 2
-_lp_index:
+_view_lp_index:
     ldr x1, [x0, #LOOP_INDEX]
     b 9f
-_lp_iteration:
+_view_lp_iteration:
     ldr x1, [x0, #LOOP_INDEX]
     add x1, x1, #1
     b 9f
-_lp_remaining:
+_view_lp_remaining:
     ldr x9, [x0, #LOOP_COUNT]
     tbnz x9, #63, 8f
     ldr x10, [x0, #LOOP_INDEX]
     sub x1, x9, x10
     sub x1, x1, #1
     b 9f
-_lp_count:
+_view_lp_count:
     ldr x1, [x0, #LOOP_COUNT]
     tbnz x1, #63, 8f
     b 9f
-_lp_depth:
+_view_lp_depth:
     ldr x1, [x0, #LOOP_DEPTH]
     b 9f
-_lp_first:
+_view_lp_first:
     ldr x9, [x0, #LOOP_INDEX]
     cmp x9, #0
     cset x1, eq
     b 7f
-_lp_last:
+_view_lp_last:
     ldr x9, [x0, #LOOP_COUNT]
     ldr x10, [x0, #LOOP_INDEX]
     add x10, x10, #1
     cmp x9, x10
     cset x1, eq
     b 7f
-_lp_even:                           // iteration (index + 1) is even
+_view_lp_even:                           // iteration (index + 1) is even
     ldr x9, [x0, #LOOP_INDEX]
     tst x9, #1
     cset x1, ne
     b 7f
-_lp_odd:
+_view_lp_odd:
     ldr x9, [x0, #LOOP_INDEX]
     tst x9, #1
     cset x1, eq
     b 7f
-_lp_parent:
+_view_lp_parent:
     ldr x2, [x0, #LOOP_PARENT]
     cbz x2, 8f
     mov x0, #V_OBJECT

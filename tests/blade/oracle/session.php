@@ -5,8 +5,8 @@
  * method_field(), old(), session(), auth()), which this dev-only install
  * does not have. They follow Laravel's implementations.
  *
- * Per-case state comes from tests/blade/state/<case>.tsv, which
- * `laravel view:render` reads too (tests/blade/run.sh passes it as
+ * Per-case state comes from View/tests/blade/state/<case>.tsv, which
+ * `laravel view:render` reads too (View/tests/blade/run.sh passes it as
  * $BLADE_STATE). One entry per line, tab-separated:
  *
  *     error    <field>  <message>     a validation error ($errors, @error)
@@ -31,7 +31,7 @@ final class OracleState
     public static array $session = [];
     public static ?int $user = null;
 
-    /** Loads tests/blade/state/<case>.tsv (if any) and returns the case's $errors. */
+    /** Loads View/tests/blade/state/<case>.tsv (if any) and returns the case's $errors. */
     public static function load(string $stateDir, string $case): ViewErrorBag
     {
         self::$errors = self::$old = self::$session = [];
